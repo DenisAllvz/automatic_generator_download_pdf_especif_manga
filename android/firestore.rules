@@ -25,6 +25,11 @@ service cloud.firestore {
       allow create, update: if signedIn() && uid == me()
         && request.resource.data.keys().hasOnly(['name', 'photo', 'groupId', 'stars', 'shareReading', 'reading', 'updatedAt', 'week', 'library']);
       allow delete: if signedIn() && uid == me();
+
+      // biblioteca sincronizada entre os aparelhos da mesma conta: só o dono lê e escreve
+      match /library/{mangaId} {
+        allow read, write: if signedIn() && uid == me();
+      }
     }
 
     match /groups/{g} {

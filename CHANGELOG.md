@@ -97,6 +97,13 @@
 
 # Changelog
 
+## Android 1.4.0 (3.4.0-android) — 10/12/2026
+
+- Sincronização entre aparelhos da mesma conta Google: obras, lista de capítulos, capítulos lidos, onde parou e estrelas (users/{uid}/library no Firestore). Capítulos baixados continuam só no aparelho.
+- Conflitos: aparelho sem mudanças recebe o estado da nuvem; se os dois mudaram, junta (lido em qualquer um conta como lido, vale o progresso mais recente).
+- Obra removida num aparelho sai dos outros (a não ser que tenha capítulos baixados lá).
+- mangalivre.to e listagem genérica: capítulos de outras obras da barra lateral não entram mais; limite por página 60 MB.
+
 ## Android 1.3.0 (3.3.0-android) — 10/12/2026
 
 - Comunidade reorganizada em abas: Início (obras compartilhadas com você, comentários e conquistas), Membros, Ranking (geral e 7 dias) e Meu perfil.

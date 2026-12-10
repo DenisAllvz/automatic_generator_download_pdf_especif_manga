@@ -152,6 +152,7 @@ object Community {
         }.getOrDefault(false)
         if (!available) return
         _seenAt.value = prefs.getLong("seenAt", 0)
+        CloudSync.init(context)
         auth.addAuthStateListener { a -> onUser(a.currentUser) }
         watchLibrary()
     }
@@ -161,7 +162,8 @@ object Community {
         meListener?.remove(); meListener = null
         stopGroup()
         _me.value = null
-        if (u == null) return
+        if (u == null) { CloudSync.stop(); return }
+        CloudSync.start(u.uid)
         // Garante o perfil com nome e foto da conta Google.
         db.collection("users").document(u.uid).set(mapOf(
             "name" to (u.displayName ?: "Sem nome"), "photo" to (u.photoUrl?.toString() ?: ""),
@@ -502,6 +504,7 @@ object Community {
                 val now = list.associateBy { it.id }
                 val before = previous
                 previous = now
+                CloudSync.onLocalChange(list, before?.values?.toList())
                 if (before == null || auth.currentUser == null || _me.value?.groupId.isNullOrBlank()) return@collect
                 publishProgress()
                 if (_me.value?.shareReading == false) return@collect
