@@ -123,6 +123,13 @@ class HtmlExtractor:
                     continue
                 if urlsplit(next_url).netloc == origin and next_url not in seen and next_url not in pending:
                     pending.append(next_url)
+        # Barras laterais ("últimas atualizações") trazem capítulos de outras obras do mesmo site:
+        # se a obra tem um caminho próprio (ex.: /manga/berserk/), fica só com o que está debaixo dele.
+        base = urlsplit(url).path.rstrip("/") + "/"
+        if base.count("/") >= 3:
+            own = {u: c for u, c in chapters.items() if urlsplit(u).path.startswith(base)}
+            if own:
+                chapters = own
         # Traversed all advertised HTML listing links; hidden AJAX cannot be inferred.
         return sorted(chapters.values(), key=lambda c: chapter_key(c.title))
 

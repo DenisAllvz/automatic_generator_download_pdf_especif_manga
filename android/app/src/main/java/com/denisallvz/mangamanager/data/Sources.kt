@@ -84,7 +84,7 @@ object Net {
     }
 
     /** Baixa uma imagem para [target] (via arquivo .part); tenta de novo em falhas temporárias. */
-    suspend fun downloadImage(url: String, referer: String, target: File, maxBytes: Long = 25L * 1024 * 1024) =
+    suspend fun downloadImage(url: String, referer: String, target: File, maxBytes: Long = 60L * 1024 * 1024) =
         withContext(Dispatchers.IO) {
             var lastError: Exception? = null
             for (attempt in 1..3) {
