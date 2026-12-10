@@ -13,6 +13,7 @@ class MangaApp : Application() {
         if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         Library.init(this)
         Downloads.init(this)
+        com.denisallvz.mangamanager.data.Community.init(this)
         Jobs.createChannels(this)
         Jobs.scheduleWeekly(this)
         Downloads.resumeIfPending(this)

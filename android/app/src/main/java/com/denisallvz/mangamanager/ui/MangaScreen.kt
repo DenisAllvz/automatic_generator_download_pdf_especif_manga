@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +91,8 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
     var menu by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var chooseMode by remember { mutableStateOf(false) }
+    var recommend by remember { mutableStateOf(false) }
+    val inGroup = com.denisallvz.mangamanager.data.Community.group.collectAsState().value != null
     var pdfChapter by remember { mutableStateOf<Chapter?>(null) }
     val taskById = tasks.associateBy { it.chapterId }
 
@@ -121,6 +124,7 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Mais opções") }
                 DropdownMenu(menu, { menu = false }) {
+                    if (inGroup) DropdownMenuItem(text = { Text("Recomendar para os amigos…") }, onClick = { menu = false; recommend = true })
                     DropdownMenuItem(text = { Text("Modo de leitura…") }, onClick = { menu = false; chooseMode = true })
                     DropdownMenuItem(text = { Text("Marcar tudo como lido") }, onClick = {
                         menu = false; Library.update(manga.id) { m -> m.copy(chapters = m.chapters.map { it.copy(read = true, isNew = false) }) }
@@ -171,6 +175,8 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
         confirmButton = { Button(onClick = { confirmRemove = false; Downloads.tasks.value.filter { it.mangaId == manga.id }.forEach { Downloads.cancel(it.chapterId) }; Library.remove(manga.id); onBack() }) { Text("Remover") } },
         dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancelar") } }, containerColor = Ink.surface)
 
+    if (recommend) RecommendDialog(manga) { recommend = false }
+
     if (chooseMode) AlertDialog(onDismissRequest = { chooseMode = false }, title = { Text("Modo de leitura desta obra") },
         text = {
             Column {
@@ -183,6 +189,60 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
                 }
             }
         }, confirmButton = {}, containerColor = Ink.surface)
+}
+
+/** Manda a obra (capa, nome e link) para o grupo, com uma frase opcional. */
+@Composable
+private fun RecommendDialog(manga: Manga, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var note by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDone, title = { Text("Recomendar ${manga.title}") },
+        text = {
+            Column {
+                Text("Os amigos do grupo veem a capa e um botão para adicionar a obra com um toque.", color = Ink.muted, fontSize = 13.sp)
+                androidx.compose.material3.OutlinedTextField(note, { note = it.take(300) }, minLines = 2,
+                    placeholder = { Text("Por que vale a pena? (opcional)") }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            }
+        },
+        confirmButton = {
+            Button(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val r = runCatching { com.denisallvz.mangamanager.data.Community.recommend(manga, note) }
+                    Toast.makeText(context, if (r.isSuccess) "Recomendação enviada" else r.exceptionOrNull()?.message ?: "Falhou", Toast.LENGTH_SHORT).show()
+                    busy = false; onDone()
+                }
+            }) { Text("Enviar") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancelar") } }, containerColor = Ink.surface)
+}
+
+/** Estrelas de 1 a 5. Tocar na mesma nota de novo tira a nota. */
+@Composable
+fun StarRating(value: Int, size: Int = 28, onChange: (Int) -> Unit) {
+    Row {
+        (1..5).forEach { i ->
+            Text(if (i <= value) "★" else "☆", color = if (i <= value) Ink.warning else Ink.faint, fontSize = size.sp,
+                modifier = Modifier.clickable { onChange(if (i == value) 0 else i) }.padding(horizontal = 2.dp))
+        }
+    }
+}
+
+/** Sua nota para a obra e a média do grupo. */
+@Composable
+fun GroupRating(mangaId: String, chapterId: String = "") {
+    val C = com.denisallvz.mangamanager.data.Community
+    if (C.group.collectAsState().value == null) return
+    val ratings by C.ratings.collectAsState()
+    val mine = C.myRating(ratings, mangaId, chapterId)
+    val (avg, count) = C.average(ratings, mangaId, chapterId)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StarRating(mine) { C.rate(mangaId, chapterId, it) }
+        Text(if (count > 0) "  média do grupo ${"%.1f".format(avg)} ($count)" else "  sem notas no grupo",
+            color = Ink.muted, fontSize = 12.sp)
+    }
 }
 
 @Composable
@@ -214,6 +274,7 @@ private fun MangaHeader(manga: Manga, openReader: (String, String) -> Unit, queu
                 modifier = Modifier.padding(top = 8.dp))
             if (manga.lastError.isNotBlank()) Text(manga.lastError, color = Ink.warning, fontSize = 12.sp)
             if (manga.downloadBlocked) BlockedNotice(manga)
+            Box(Modifier.padding(top = 6.dp)) { GroupRating(manga.id) }
             Spacer(Modifier.height(14.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 manga.continueChapter?.let { c ->

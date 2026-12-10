@@ -1,0 +1,56 @@
+rules_version = '2';
+
+// Regras da comunidade do Manga Manager.
+// Cole este texto em Firebase > Firestore Database > Regras e clique em Publicar.
+//  - Cada pessoa só altera o próprio perfil.
+//  - Perfis, recomendações, notas e comentários só são vistos por quem está no mesmo grupo.
+//  - Para entrar num grupo é preciso saber o código de convite (o id do grupo).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function myGroup() {
+      return get(/databases/$(database)/documents/users/$(me())).data.get('groupId', '');
+    }
+    function isMember(g) {
+      return signedIn() && me() in get(/databases/$(database)/documents/groups/$(g)).data.members;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (uid == me() ||
+        (resource.data.get('groupId', '') != '' && resource.data.get('groupId', '') == myGroup()));
+      allow create, update: if signedIn() && uid == me()
+        && request.resource.data.keys().hasOnly(['name', 'photo', 'groupId', 'stars', 'shareReading', 'reading', 'updatedAt']);
+      allow delete: if signedIn() && uid == me();
+    }
+
+    match /groups/{g} {
+      // Ler um grupo pelo código é como o convite funciona; listar todos os grupos não é permitido.
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.owner == me()
+        && request.resource.data.members == [me()];
+      allow update: if signedIn() && (
+        // o dono muda o nome e os membros, mas não passa a posse
+        (resource.data.owner == me() && request.resource.data.owner == resource.data.owner) ||
+        // os outros só entram ou saem a si mesmos
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+          && request.resource.data.members.toSet().difference(resource.data.members.toSet()).hasOnly([me()])
+          && resource.data.members.toSet().difference(request.resource.data.members.toSet()).hasOnly([me()]))
+      );
+      allow delete: if signedIn() && resource.data.owner == me();
+
+      // recomendações (shares), notas (ratings) e comentários (comments)
+      match /{collection}/{id} {
+        allow read: if isMember(g);
+        allow create: if isMember(g) && request.resource.data.uid == me()
+          && collection in ['shares', 'ratings', 'comments'];
+        allow update: if isMember(g) && resource.data.uid == me() && request.resource.data.uid == me();
+        allow delete: if isMember(g) && (resource.data.uid == me()
+          || get(/databases/$(database)/documents/groups/$(g)).data.owner == me());
+      }
+    }
+  }
+}

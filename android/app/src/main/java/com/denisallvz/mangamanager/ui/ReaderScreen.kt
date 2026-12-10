@@ -93,6 +93,12 @@ import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
 import com.denisallvz.mangamanager.data.Library
+import com.denisallvz.mangamanager.data.Community
+import com.denisallvz.mangamanager.data.Manga
+import com.denisallvz.mangamanager.data.Chapter
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Share
 import com.denisallvz.mangamanager.data.Net
 import com.denisallvz.mangamanager.data.ReadingMode
 import com.denisallvz.mangamanager.data.Sources
@@ -154,6 +160,7 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
         }
     }
 
+    val scope = rememberCoroutineScope()
     var controls by remember { mutableStateOf(true) }
     var touch by remember { mutableIntStateOf(0) }
     var modeMenu by remember { mutableStateOf(false) }
@@ -170,6 +177,7 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
                 read = it.read || finished, pageCount = if (it.pageCount == 0) total else it.pageCount)
         }
         Library.update(mangaId) { it.copy(lastReadAt = System.currentTimeMillis()) }
+        Community.publishProgress(force = finished)
     }
 
     BackHandler { onClose() }
@@ -189,10 +197,10 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
             }
             mode == ReadingMode.VERTICAL -> VerticalReader(list, chapter.lastPage.coerceIn(0, list.lastIndex), jump,
                 onPage = { current = it; save(it, list.size) }, onTap = { controls = !controls; touch++ },
-                footer = { ChapterEnd(next?.title, onNext = { next?.let { openChapter(mangaId, it.id) } }, onClose) })
+                footer = { ChapterEnd(manga, chapter, previous, next, { openChapter(mangaId, it) }, { chapterList = true }, onClose) })
             else -> PagedReader(list, chapter.lastPage.coerceIn(0, list.lastIndex), rtl = mode == ReadingMode.RTL, jump,
                 onPage = { current = it; save(it, list.size) }, onTap = { controls = !controls; touch++ },
-                end = { ChapterEnd(next?.title, onNext = { next?.let { openChapter(mangaId, it.id) } }, onClose) })
+                end = { ChapterEnd(manga, chapter, previous, next, { openChapter(mangaId, it) }, { chapterList = true }, onClose) })
         }
 
         // ---- controles
@@ -205,6 +213,14 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
                     Text(manga.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                     Text(chapter.title + if (!chapter.downloaded) " · online" else "", color = Color(0xFF9B9B9B), fontSize = 12.sp, maxLines = 1)
                 }
+                IconButton(onClick = {
+                    scope.launch {
+                        controls = false
+                        delay(400) // espera os controles sumirem para o print sair limpo
+                        runCatching { sharePrint(context as Activity, "${manga.title} · ${chapter.title} · pág. ${current + 1}") }
+                            .onFailure { android.widget.Toast.makeText(context, "Não consegui tirar o print", android.widget.Toast.LENGTH_SHORT).show() }
+                    }
+                }) { Icon(Icons.Outlined.Share, "Mandar print desta página", tint = Color.White) }
                 if (manga.downloadBlocked && !chapter.downloaded)
                     IconButton(onClick = { siteMode = true }) { Icon(Icons.Outlined.Public, "Abrir pela página do site", tint = Color.White) }
                 Box {
@@ -300,6 +316,7 @@ private fun WebChapterReader(manga: com.denisallvz.mangamanager.data.Manga, chap
     LaunchedEffect(chapter.id) {
         Library.updateChapter(manga.id, chapter.id) { it.copy(readAt = System.currentTimeMillis(), isNew = false) }
         Library.update(manga.id) { it.copy(lastReadAt = System.currentTimeMillis()) }
+        Community.publishProgress()
     }
     fun markRead() = Library.updateChapter(manga.id, chapter.id) { it.copy(read = true, isNew = false) }
     fun go(target: com.denisallvz.mangamanager.data.Chapter?) {
@@ -362,16 +379,102 @@ private fun WebChapterReader(manga: com.denisallvz.mangamanager.data.Manga, chap
     }
 }
 
+/**
+ * Fim do capítulo: anterior, próximo e lista de capítulos; logo abaixo, a nota do capítulo
+ * e os comentários do grupo (rolando mais um pouco).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ChapterEnd(nextTitle: String?, onNext: () -> Unit, onClose: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 64.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun ChapterEnd(manga: Manga, chapter: Chapter, previous: Chapter?, next: Chapter?,
+                       open: (String) -> Unit, showList: () -> Unit, onClose: () -> Unit) {
+    Column(Modifier.fillMaxWidth().widthIn(max = 760.dp).padding(top = 48.dp, bottom = 96.dp, start = 20.dp, end = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Fim do capítulo", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        if (next == null) Text("Você está em dia com esta obra.", color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.padding(6.dp))
-        if (nextTitle != null) Button(onClick = onNext) { Text("Próximo: $nextTitle") }
-        else Text("Você está em dia com esta obra.", color = Color.Gray)
-        Spacer(Modifier.padding(4.dp))
-        OutlinedButton(onClick = onClose) { Text("Voltar para a obra") }
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (previous != null) OutlinedButton(onClick = { open(previous.id) }) { Icon(Icons.Outlined.SkipPrevious, null); Text(" Anterior") }
+            OutlinedButton(onClick = showList) { Icon(Icons.AutoMirrored.Outlined.List, null); Text(" Capítulos") }
+            if (next != null) Button(onClick = { open(next.id) }) { Text("Próximo: ${next.title}", maxLines = 1); Icon(Icons.Outlined.SkipNext, null) }
+        }
+        TextButton(onClick = onClose, modifier = Modifier.padding(top = 4.dp)) { Text("Voltar para a obra") }
+        ChapterCommunity(manga, chapter)
     }
+}
+
+@Composable
+private fun ChapterCommunity(manga: Manga, chapter: Chapter) {
+    val group by Community.group.collectAsState()
+    Column(Modifier.fillMaxWidth().padding(top = 28.dp)) {
+        androidx.compose.material3.HorizontalDivider(color = Color(0xFF2A2A30))
+        if (group == null) {
+            Text("Entre num grupo na aba Amigos para dar nota e comentar com a turma.", color = Color.Gray, fontSize = 13.sp,
+                modifier = Modifier.padding(top = 16.dp))
+            return
+        }
+        Text("Sua nota para este capítulo", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp))
+        GroupRating(manga.id, chapter.id)
+        Text("Comentários", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 20.dp))
+        val comments by remember(manga.id, chapter.id) { Community.comments(manga.id, chapter.id) }.collectAsState(emptyList())
+        if (comments.isEmpty()) Text("Ninguém comentou ainda. Seja o primeiro!", color = Color.Gray, fontSize = 13.sp,
+            modifier = Modifier.padding(top = 6.dp))
+        comments.forEach { c ->
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Avatar(c.photo, c.name, 32)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text("${c.name} · ${formatDate(c.createdAt, "dd/MM HH:mm")}", color = Color(0xFF9B9B9B), fontSize = 12.sp)
+                    Text(c.text, color = Color.White, fontSize = 14.sp)
+                }
+                if (c.uid == Community.myUid) TextButton(onClick = { Community.deleteComment(c.id) }) { Text("Apagar", fontSize = 12.sp) }
+            }
+        }
+        val scope = rememberCoroutineScope()
+        var text by remember { mutableStateOf("") }
+        var sending by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.OutlinedTextField(text, { text = it.take(1000) }, placeholder = { Text("Escreva um comentário") },
+                modifier = Modifier.weight(1f), maxLines = 4)
+            Button(enabled = text.isNotBlank() && !sending, modifier = Modifier.padding(start = 8.dp), onClick = {
+                sending = true
+                scope.launch { runCatching { Community.comment(manga, chapter, text) }.onSuccess { text = "" }; sending = false }
+            }) { Text("Enviar") }
+        }
+    }
+}
+
+/** Captura a tela do leitor, põe uma faixa com obra, capítulo e página, e abre o envio (WhatsApp, se houver). */
+private suspend fun sharePrint(activity: Activity, caption: String) {
+    val window = activity.window
+    val view = window.decorView
+    val shot = kotlinx.coroutines.suspendCancellableCoroutine<android.graphics.Bitmap> { cont ->
+        val bmp = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+        android.view.PixelCopy.request(window, bmp, { result ->
+            if (result == android.view.PixelCopy.SUCCESS) cont.resume(bmp) { } else cont.cancel(IllegalStateException("PixelCopy $result"))
+        }, android.os.Handler(android.os.Looper.getMainLooper()))
+    }
+    val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val band = (shot.height * 0.06f).toInt().coerceAtLeast(64)
+        val out = android.graphics.Bitmap.createBitmap(shot.width, shot.height + band, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        canvas.drawBitmap(shot, 0f, 0f, null)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; textSize = band * 0.38f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        canvas.drawText(caption, band * 0.4f, shot.height + band * 0.62f, paint)
+        paint.apply { color = 0xFFFF6B4A.toInt(); textSize = band * 0.28f; textAlign = android.graphics.Paint.Align.RIGHT }
+        canvas.drawText("Manga Manager", out.width - band * 0.4f, shot.height + band * 0.62f, paint)
+        val dir = java.io.File(activity.cacheDir, "prints").apply { mkdirs() }
+        java.io.File(dir, "print.jpg").also { f -> f.outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) } }
+    }
+    val uri = androidx.core.content.FileProvider.getUriForFile(activity, activity.packageName + ".files", file)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/jpeg")
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri).putExtra(android.content.Intent.EXTRA_TEXT, caption)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val whatsapp = android.content.Intent(send).setPackage("com.whatsapp")
+    if (whatsapp.resolveActivity(activity.packageManager) != null) activity.startActivity(whatsapp)
+    else activity.startActivity(android.content.Intent.createChooser(send, "Mandar print"))
 }
 
 @Composable
@@ -462,7 +565,8 @@ private fun PagedReader(pages: List<Any>, start: Int, rtl: Boolean, jump: Int?, 
     }
     HorizontalPager(state = pager, reverseLayout = rtl, userScrollEnabled = !zoomed, beyondViewportPageCount = 2,
         modifier = Modifier.fillMaxSize(), key = { it }) { index ->
-        if (index == pages.size) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { end() }
+        if (index == pages.size) Box(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            contentAlignment = Alignment.TopCenter) { end() }
         else ZoomablePage(pages[index], onZoom = { zoomed = it }, onTap = onTap, onSideDoubleTap = { x, width ->
             // Dois toques nas laterais viram a página; no meio, dão zoom.
             // Em mangá (direita→esquerda) a esquerda avança.

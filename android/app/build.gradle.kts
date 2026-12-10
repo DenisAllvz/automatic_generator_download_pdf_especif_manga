@@ -5,6 +5,10 @@ plugins {
     id("com.chaquo.python")
 }
 
+// A comunidade usa Firebase. O plugin só entra quando o google-services.json do projeto
+// Firebase está em app/; sem ele o app compila e funciona, só sem a aba de amigos ligada.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 android {
     namespace = "com.denisallvz.mangamanager"
     compileSdk = 35
@@ -13,8 +17,8 @@ android {
         applicationId = "com.denisallvz.mangamanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "3.0.3-android"
+        versionCode = 5
+        versionName = "3.1.0-android"
         ndk {
             // Python 3.13 no Android existe para processadores 64 bits.
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -92,4 +96,15 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Comunidade: login Google (Credential Manager) + Firestore, plano grátis do Firebase.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    // O Firebase troca o ListenableFuture por um pacote vazio; o WorkManager precisa da classe.
+    implementation("com.google.guava:guava:33.3.1-android")
 }

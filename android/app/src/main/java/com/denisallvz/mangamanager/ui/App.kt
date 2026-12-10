@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
@@ -54,6 +55,7 @@ enum class Tab(val key: String, val label: String, val icon: ImageVector) {
     LIBRARY("library", "Biblioteca", Icons.Outlined.CollectionsBookmark),
     UPDATES("updates", "Novidades", Icons.Outlined.NewReleases),
     DOWNLOADS("downloads", "Downloads", Icons.Outlined.Download),
+    FRIENDS("friends", "Amigos", Icons.Outlined.Group),
     SETTINGS("settings", "Ajustes", Icons.Outlined.Settings),
 }
 
@@ -107,6 +109,7 @@ private fun Home(
                 Tab.LIBRARY -> LibraryScreen(sharedLink, openManga, openReader)
                 Tab.UPDATES -> UpdatesScreen(openManga, openReader)
                 Tab.DOWNLOADS -> DownloadsScreen()
+                Tab.FRIENDS -> FriendsScreen(openManga)
                 Tab.SETTINGS -> SettingsScreen()
             }
         }
