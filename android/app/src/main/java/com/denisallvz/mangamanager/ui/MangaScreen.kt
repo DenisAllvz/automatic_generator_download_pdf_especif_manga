@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -153,11 +154,12 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
         LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             item { MangaHeader(manga, openReader, tasks.count { it.mangaId == manga.id }) }
             item {
-                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${manga.chapters.size} capítulos", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Text("${manga.chapters.size} capítulos", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 20.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     Filter.entries.forEach { f ->
-                        FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) },
-                            modifier = Modifier.padding(start = 6.dp),
+                        FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label, softWrap = false) },
+                            modifier = Modifier.padding(end = 6.dp),
                             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Ink.accentSoft, selectedLabelColor = Ink.accent))
                     }
                     IconButton(onClick = { newestFirst = !newestFirst }) {
@@ -259,6 +261,7 @@ fun StarRating(value: Int, size: Int = 28, onChange: (Int) -> Unit) {
 }
 
 /** Sua nota para a obra e a média do grupo. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GroupRating(mangaId: String, chapterId: String = "") {
     val C = com.denisallvz.mangamanager.data.Community
@@ -266,10 +269,10 @@ fun GroupRating(mangaId: String, chapterId: String = "") {
     val ratings by C.ratings.collectAsState()
     val mine = C.myRating(ratings, mangaId, chapterId)
     val (avg, count) = C.average(ratings, mangaId, chapterId)
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(verticalArrangement = Arrangement.Center) {
         StarRating(mine) { C.rate(mangaId, chapterId, it) }
         Text(if (count > 0) "  média do grupo ${"%.1f".format(avg)} ($count)" else "  sem notas no grupo",
-            color = Ink.muted, fontSize = 12.sp)
+            color = Ink.muted, fontSize = 12.sp, softWrap = false)
     }
 }
 
@@ -286,18 +289,22 @@ fun ModeOption(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun MangaHeader(manga: Manga, openReader: (String, String) -> Unit, queued: Int) {
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Cover(manga, Modifier.size(150.dp, 214.dp), corner = 12)
-        Column(Modifier.weight(1f).padding(start = 20.dp)) {
-            Text(manga.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
+    // Celular (tela estreita): capa menor ao lado do título e o resto empilhado em largura total.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val narrow = maxWidth < 560.dp
+    val summary: @Composable () -> Unit = {
+            Text(manga.title, fontSize = if (narrow) 20.sp else 26.sp, fontWeight = FontWeight.Bold,
+                lineHeight = if (narrow) 24.sp else 30.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
             Text(manga.source.ifBlank { manga.url.substringAfter("//").substringBefore("/") }, color = Ink.muted, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 4.dp))
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill("${manga.unread} não lidos", Ink.text, Ink.raised)
-                Pill("${manga.downloadedCount} no tablet", Ink.text, Ink.raised)
+                Pill("${manga.downloadedCount} baixados", Ink.text, Ink.raised)
                 if (manga.newCount > 0) Pill("${manga.newCount} novos")
                 if (!manga.checkUpdates) Pill("fora da checagem", Ink.warning, Ink.raised)
             }
+    }
+    val details: @Composable () -> Unit = {
             Text("Última verificação: ${formatDate(manga.lastChecked, "dd/MM/yyyy HH:mm")}", color = Ink.faint, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 8.dp))
             if (manga.lastError.isNotBlank()) Text(manga.lastError, color = Ink.warning, fontSize = 12.sp)
@@ -320,7 +327,17 @@ private fun MangaHeader(manga: Manga, openReader: (String, String) -> Unit, queu
                 }
             }
             if (queued > 0) Text("$queued capítulo(s) na fila de download", color = Ink.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+    }
+    if (narrow) Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row {
+            Cover(manga, Modifier.size(104.dp, 148.dp), corner = 10)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) { summary() }
         }
+        Column(Modifier.fillMaxWidth().padding(top = 4.dp)) { details() }
+    } else Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Cover(manga, Modifier.size(150.dp, 214.dp), corner = 12)
+        Column(Modifier.weight(1f).padding(start = 20.dp)) { summary(); details() }
+    }
     }
     if (manga.description.isNotBlank()) Text(manga.description, color = Ink.muted, fontSize = 14.sp,
         maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
@@ -338,7 +355,7 @@ private fun BlockedNotice(manga: Manga) {
         Text("O site ${manga.url.substringAfter("//").substringBefore("/")} usa uma verificação anti-robô que recusa os downloads " +
             "do app, e o app não força a passagem por essa proteção. Toque em um capítulo para ler online no leitor do app. " +
             "Se as páginas não carregarem, o botão de globo no topo do leitor abre a página do próprio site. " +
-            "Para ter a obra salva no tablet, adicione-a por outro site.",
+            "Para ter a obra salva no aparelho, adicione-a por outro site.",
             color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
         Text("Tentar baixar de novo", color = Ink.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 8.dp).clickable {
@@ -362,7 +379,7 @@ private fun ChapterRow(manga: Manga, c: Chapter, task: Triple<TaskState, Int, In
             val sub = buildList {
                 if (c.read) add("Lido")
                 else if (c.lastPage > 0 && c.pageCount > 0) add("Parou na página ${c.lastPage + 1} de ${c.pageCount}")
-                if (c.downloaded) add("${c.pageCount} páginas no tablet")
+                if (c.downloaded) add("${c.pageCount} páginas baixadas")
                 if (c.foundAt > 0) add("encontrado em ${formatDate(c.foundAt, "dd/MM")}")
             }.joinToString(" · ")
             if (sub.isNotBlank()) Text(sub, color = Ink.muted, fontSize = 12.sp)

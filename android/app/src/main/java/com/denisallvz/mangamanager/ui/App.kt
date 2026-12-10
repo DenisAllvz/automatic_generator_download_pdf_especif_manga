@@ -142,7 +142,7 @@ private fun Home(
                         Tab.entries.forEach { t ->
                             NavigationRailItem(
                                 selected = tab == t, onClick = { onTab(t) },
-                                icon = { TabIcon(t, badge(t)) }, label = { Text(t.label) },
+                                icon = { TabIcon(t, badge(t)) }, label = { Text(t.label, maxLines = 1, softWrap = false, fontSize = (11f / maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale)).sp) },
                                 colors = NavigationRailItemDefaults.colors(indicatorColor = Ink.accentSoft,
                                     selectedIconColor = Ink.accent, selectedTextColor = Ink.accent,
                                     unselectedIconColor = Ink.muted, unselectedTextColor = Ink.muted),
@@ -159,7 +159,7 @@ private fun Home(
                 NavigationBar(containerColor = Ink.surface) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(selected = tab == t, onClick = { onTab(t) },
-                            icon = { TabIcon(t, badge(t)) }, label = { Text(t.label) },
+                            icon = { TabIcon(t, badge(t)) }, label = { Text(t.label, maxLines = 1, softWrap = false, fontSize = (11f / maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale)).sp) },
                             colors = NavigationBarItemDefaults.colors(indicatorColor = Ink.accentSoft,
                                 selectedIconColor = Ink.accent, selectedTextColor = Ink.accent,
                                 unselectedIconColor = Ink.muted, unselectedTextColor = Ink.muted))
