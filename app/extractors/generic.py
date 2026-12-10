@@ -118,8 +118,18 @@ class HtmlExtractor:
                         chapters.setdefault(chapter_url, Chapter(str(part.get("name") or "Capítulo"), chapter_url))
             for link in soup.select('a[rel~="next"], .pagination a[href], .nav-links a[href], a.next[href]'):
                 next_url = validate_url(urljoin(listing, link.get("href", "")))
+                # Links de "primeiro/último capítulo" (ex.: .nav-links do Madara) não são páginas da listagem.
+                if next_url in chapters or re.search(r"(?:/capitulo[-/]|/cap[-/]|/chapter[-/])", urlsplit(next_url).path, re.I):
+                    continue
                 if urlsplit(next_url).netloc == origin and next_url not in seen and next_url not in pending:
                     pending.append(next_url)
+        # Barras laterais ("últimas atualizações") trazem capítulos de outras obras do mesmo site:
+        # se a obra tem um caminho próprio (ex.: /manga/berserk/), fica só com o que está debaixo dele.
+        base = urlsplit(url).path.rstrip("/") + "/"
+        if base.count("/") >= 3:
+            own = {u: c for u, c in chapters.items() if urlsplit(u).path.startswith(base)}
+            if own:
+                chapters = own
         # Traversed all advertised HTML listing links; hidden AJAX cannot be inferred.
         return sorted(chapters.values(), key=lambda c: chapter_key(c.title))
 

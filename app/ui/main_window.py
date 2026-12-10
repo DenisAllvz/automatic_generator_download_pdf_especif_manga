@@ -36,6 +36,89 @@ STATUS = {"queued": "Na fila", "running": "Baixando", "paused": "Pausado", "canc
           "unverifiable": "Completude não comprovada", "incomplete": "Incompleto", "legacy": "PDF legado"}
 
 
+PAGE_LIBRARY, PAGE_ADD, PAGE_DOWNLOADS, PAGE_DRIVE, PAGE_SETTINGS = range(5)
+NAV_ITEMS = [("Biblioteca", "book"), ("Downloads", "download"), ("Google Drive", "cloud"), ("Ajustes", "settings")]
+NAV_TO_PAGE = [PAGE_LIBRARY, PAGE_DOWNLOADS, PAGE_DRIVE, PAGE_SETTINGS]
+PAGE_TO_NAV = {page: row for row, page in enumerate(NAV_TO_PAGE)}
+
+
+class Navigation(QWidget):
+    """Sidebar buttons with a small row-based API (currentRow/setCurrentRow) and count badges."""
+    currentRowChanged = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.layout_ = QVBoxLayout(self)
+        self.layout_.setContentsMargins(0, 0, 0, 0)
+        self.layout_.setSpacing(2)
+        self.items, self.glyphs, self.badges = [], [], {}
+        self.row = -1
+
+    def add(self, text, glyph):
+        button = QPushButton(text)
+        button.setObjectName("nav")
+        button.setCheckable(True)
+        button.setIcon(icon(glyph))
+        button.setIconSize(QSize(20, 20))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        row = len(self.items)
+        button.clicked.connect(lambda checked=False, value=row: self.setCurrentRow(value))
+        self.items.append(button)
+        self.glyphs.append(glyph)
+        self.layout_.addWidget(button)
+
+    def badge(self, row):
+        label = QLabel("", self.items[row])
+        label.setObjectName("navBadge")
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label.hide()
+        self.badges[row] = label
+        return label
+
+    def set_badge(self, row, count):
+        label = self.badges.get(row)
+        if label is None:
+            return
+        label.setText(str(count) if count < 1000 else "999+")
+        label.setVisible(count > 0)
+        label.adjustSize()
+        label.setFixedHeight(18)
+        label.setMinimumWidth(18)
+        button = self.items[row]
+        label.move(button.width() - label.width() - 10, (button.height() - 18) // 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for row, label in self.badges.items():
+            button = self.items[row]
+            label.move(button.width() - label.width() - 10, (button.height() - 18) // 2)
+
+    def recolor(self, normal, active):
+        self.colors = (normal, active)
+        for row, button in enumerate(self.items):
+            button.setIcon(icon(self.glyphs[row], active if row == self.row else normal))
+
+    def count(self):
+        return len(self.items)
+
+    def item(self, row):
+        return self.items[row]
+
+    def currentRow(self):
+        return self.row
+
+    def setCurrentRow(self, row):
+        for index, button in enumerate(self.items):
+            button.setChecked(index == row)
+        changed = row != self.row
+        self.row = row
+        if hasattr(self, "colors"):
+            self.recolor(*self.colors)
+        if changed or row >= 0:
+            if not self.signalsBlocked():
+                self.currentRowChanged.emit(row)
+
+
 def table(headers):
     widget = QTableWidget(0, len(headers))
     widget.setHorizontalHeaderLabels(headers)
@@ -82,10 +165,11 @@ class MainWindow(QMainWindow):
         self.finish_enabled, self.completion_busy = False, False
         self.completion_notices = []
         self.preview = None
+        self.preview_chapters = []
         self.selected_manga = None
         self.task_rows, self.chapter_rows, self.manga_rows, self.diagnostic_rows = [], [], [], []
-        self.setWindowTitle("Manga Manager · Baixe e receba seus PDFs")
-        self.resize(1240, 810)
+        self.setWindowTitle("Manga Manager")
+        self.resize(1280, 840)
         self.setMinimumSize(960, 650)
         asset_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
         self.setWindowIcon(QIcon(str(asset_root / "assets" / "app.ico")))
@@ -94,38 +178,25 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(shell)
         root = QHBoxLayout(shell)
         root.setContentsMargins(0, 0, 0, 0)
-        side = QWidget()
-        side.setObjectName("sidebar")
-        side.setFixedWidth(208)
-        sidebar = QVBoxLayout(side)
-        brand = QLabel("Manga Manager")
-        brand.setObjectName("brand")
-        sidebar.addWidget(brand)
-        subtitle = QLabel("   Seu espaço de leitura")
-        subtitle.setWordWrap(True)
-        sidebar.addWidget(subtitle)
-        self.nav = QListWidget()
-        self.nav.setObjectName("navigation")
-        self.nav.setIconSize(QSize(22, 22))
-        self.nav.addItems(["Início", "Biblioteca", "Adicionar obra", "Downloads", "Google Drive", "Diagnóstico", "Configurações"])
-        for index, name in enumerate(('home', 'book', 'add', 'download', 'cloud', 'check', 'settings')):
-            self.nav.item(index).setIcon(icon(name))
-        sidebar.addWidget(self.nav, 1)
-        sidebar.addWidget(QLabel(f"v{__version__} · PDFs automáticos"))
-        root.addWidget(side)
+        root.setSpacing(0)
+        root.addWidget(self.sidebar_ui())
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self.topbar_ui())
         self.stack = QStackedWidget()
-        root.addWidget(self.stack, 1)
-        self.dashboard_ui()
+        right.addWidget(self.stack, 1)
+        root.addLayout(right, 1)
+        self.library_ui()
         self.add_ui()
         self.queue_ui()
-        self.diagnostic_ui()
-        self.settings_ui()
-        self.library_ui()
         from app.ui.drive_controller import DriveController
         self.drive = DriveController(self)
         self.stack.addWidget(self.drive.panel)
+        self.settings_ui()
+        self.books.sendToDrive.connect(lambda mid: (self.drive.send_work(mid), self.show_page(PAGE_DRIVE)))
         self.nav.currentRowChanged.connect(self.navigate)
-        self.show_page(5)
+        self.show_page(PAGE_LIBRARY)
         self.manager = DownloadManager(db, settings)
         self.worker = QueueWorker(self.manager, self)
         self.worker.error.connect(self.error)
@@ -155,36 +226,45 @@ class MainWindow(QMainWindow):
             self.refresh_queue()
 
     def show_page(self, index):
-        self.nav.setCurrentRow([0, 5, 1, 2, 6, 3, 4].index(index))
+        self.stack.setCurrentIndex(index)
+        row = PAGE_TO_NAV.get(index, -1)
+        self.nav.blockSignals(True)
+        self.nav.setCurrentRow(row)
+        self.nav.blockSignals(False)
 
-    def navigate(self, index):
-        index = [0, 5, 1, 2, 6, 3, 4][index]
+    def navigate(self, row):
+        index = NAV_TO_PAGE[row]
+        if index == PAGE_LIBRARY:
+            self.books.stack.setCurrentIndex(0)
         self.stack.setCurrentIndex(index)
         page = self.stack.widget(index)
         if page and hasattr(page, 'verticalScrollBar'):
             QTimer.singleShot(0, lambda: page.verticalScrollBar().setValue(0))
 
-    def page(self, title, subtitle):
+    def page(self, title, subtitle, scroll=True):
         page = QWidget()
-        page.setObjectName("page")
+        page.setObjectName("pageBody")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(30, 24, 30, 24)
-        layout.setSpacing(12)
-        eyebrow = QLabel("MANGA MANAGER  /  SEU ESPAÇO")
-        eyebrow.setObjectName("eyebrow")
-        layout.addWidget(eyebrow)
+        layout.setContentsMargins(28, 22, 28, 22)
+        layout.setSpacing(14)
         heading = QLabel(title)
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        caption = QLabel(subtitle)
-        caption.setWordWrap(True)
-        caption.setObjectName("caption")
-        layout.addWidget(caption)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(page)
-        self.stack.addWidget(scroll)
+        if subtitle:
+            caption = QLabel(subtitle)
+            caption.setWordWrap(True)
+            caption.setObjectName("caption")
+            layout.addWidget(caption)
+        if scroll:
+            container = QScrollArea()
+            container.setWidgetResizable(True)
+            container.setFrameShape(QFrame.Shape.NoFrame)
+            container.setWidget(page)
+            container.setObjectName("page")
+            self.stack.addWidget(container)
+        else:
+            page.setObjectName("page")
+            self.stack.addWidget(page)
         return layout
 
     def library_ui(self):
@@ -213,6 +293,8 @@ class MainWindow(QMainWindow):
         self.books.refreshCovers.connect(self.update_covers)
         self.books.chooseCover.connect(self.choose_cover)
         self.books.importFolder.connect(self.import_folder)
+        self.books.checkUpdates.connect(self.update_all)
+        self.books.openFolder.connect(self.open_work_folder)
 
     def choose_cover(self, mid):
         path, _ = QFileDialog.getOpenFileName(self, 'Capa da obra', '', 'Imagens (*.jpg *.jpeg *.png *.webp)')
@@ -225,7 +307,7 @@ class MainWindow(QMainWindow):
         def show(chapters):
             if self.requested_work == mid:
                 self.books.show_work(mid, chapters)
-                self.show_page(5)
+                self.show_page(PAGE_LIBRARY)
         self.job(lambda: self.reading.chapters(mid), show)
 
     def mark_read(self, ids, read):
@@ -249,7 +331,7 @@ class MainWindow(QMainWindow):
     def download_from_books(self, ids):
         if ids:
             self.job(lambda: self.library.enqueue(ids, skip_complete=True),
-                     lambda _: (self.request_refresh(), self.show_page(2)))
+                     lambda _: (self.request_refresh(), self.show_page(PAGE_DOWNLOADS)))
 
     def update_covers(self):
         if self.covers_busy:
@@ -264,8 +346,13 @@ class MainWindow(QMainWindow):
                  lambda: setattr(self, 'covers_busy', False))
 
     def resume_work(self, mid):
-        self.job(lambda: self.reading.resume(mid),
-                 lambda chapter: self.display_reader(chapter) if chapter else self.statusBar().showMessage('Baixe um capítulo para começar a ler.', 10000))
+        def done(chapter):
+            if chapter:
+                self.display_reader(chapter)
+            else:
+                self.open_work(mid)
+                self.statusBar().showMessage('Baixe um capítulo para começar a ler.', 10000)
+        self.job(lambda: self.reading.resume(mid), done)
 
     def open_reader(self, cid):
         def load():
@@ -288,7 +375,8 @@ class MainWindow(QMainWindow):
         if saved:
             chapter = dict(chapter, read_page=saved['page'], read_total=saved['total'], read_x=saved['x'],
                            read_y=saved['y'], read_zoom=saved['zoom'], read_scroll=saved['scroll'], is_read=chapter['is_read'] or saved['finished'])
-        self.reader.setStyleSheet(self.styleSheet())
+        manga = next((m for m in self.books.mangas if m['id'] == chapter.get('manga_id')), None)
+        chapter = dict(chapter, manga_title=manga['title'] if manga else '')
         self.reader.open_chapter(chapter)
 
     def move_reader(self, delta):
@@ -299,7 +387,14 @@ class MainWindow(QMainWindow):
             chapters = self.reading.chapters(chapter['manga_id'])
             position = next(i for i, c in enumerate(chapters) if c['id'] == chapter['id']) + delta
             return chapters[position] if 0 <= position < len(chapters) else None
-        self.job(adjacent, lambda c: self.display_reader(c) if c else self.statusBar().showMessage('Fim da lista de capítulos.', 8000))
+        def done(target):
+            if target and Path(target['pdf']).is_file():
+                self.display_reader(target)
+            elif target and self.reader:
+                self.reader.show_toast(f"{target['title']} ainda não foi baixado.", 3000)
+            elif self.reader:
+                self.reader.show_toast('Você chegou ao fim da lista de capítulos.' if delta > 0 else 'Este é o primeiro capítulo.', 3000)
+        self.job(adjacent, done)
 
     def queue_read_progress(self, progress):
         progress = dict(progress, updated=timestamp())
@@ -326,17 +421,18 @@ class MainWindow(QMainWindow):
                 self.read_timer.start()
         self.job(save, done, finished)
 
-    def buttons(self, layout, actions):
-        actions = list(actions)
-        for start in range(0, len(actions), 4):
-            row = QHBoxLayout()
-            for label, function in actions[start:start+4]:
-                button = QPushButton(label)
-                button.clicked.connect(function)
-                if label.startswith(("Baixar e gerar", "Adicionar uma obra", "Salvar configurações")):
-                    button.setObjectName("primary")
-                row.addWidget(button)
-            layout.addLayout(row)
+    def buttons(self, layout, actions, primary=()):
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for label, function in actions:
+            button = QPushButton(label)
+            button.clicked.connect(function)
+            if label in primary:
+                button.setObjectName("primary")
+            row.addWidget(button)
+        row.addStretch()
+        layout.addLayout(row)
+        return row
 
     def error(self, message):
         self.statusBar().showMessage(message, 15000)
@@ -354,156 +450,110 @@ class MainWindow(QMainWindow):
         job.start()
         return job
 
-    def dashboard_ui(self):
-        layout = self.page("Seu próximo capítulo começa aqui", "Baixe suas obras e receba os PDFs, com tudo organizado em uma pasta.")
-        hero = QFrame()
-        hero.setObjectName('hero')
-        content = QHBoxLayout(hero)
-        content.setContentsMargins(24, 16, 24, 16)
-        copy = QVBoxLayout()
-        title = QLabel("Menos trabalho.\nMais histórias.")
-        title.setObjectName('heroTitle')
-        copy.addWidget(title)
-        caption = QLabel("Escolha os capítulos. Nós cuidamos do PDF.")
-        caption.setObjectName('heroCaption')
-        copy.addWidget(caption)
-        content.addLayout(copy, 1)
-        add = QPushButton('Novo download')
-        add.setObjectName('heroButton')
-        add.clicked.connect(lambda: self.show_page(1))
-        content.addWidget(add)
-        layout.addWidget(hero)
-        cards = QHBoxLayout()
-        self.stat_values = []
-        for label in ('Obras', 'Na fila', 'Capítulos locais'):
-            card = QFrame()
-            card.setObjectName('statCard')
-            body = QVBoxLayout(card)
-            body.setContentsMargins(22, 10, 22, 10)
-            value = QLabel('0')
-            value.setObjectName('statValue')
-            self.stat_values.append(value)
-            body.addWidget(value)
-            text = QLabel(label)
-            text.setObjectName('statLabel')
-            body.addWidget(text)
-            cards.addWidget(card)
-        layout.addLayout(cards)
-        self.stats = QLabel()
-        self.stats.setObjectName('caption')
-        layout.addWidget(self.stats)
-        self.general_progress = QProgressBar()
-        layout.addWidget(self.general_progress)
-        title = QLabel('Suas obras em progresso')
-        title.setObjectName('sectionTitle')
-        layout.addWidget(title)
-        self.work_progress = table(['Obra', 'Capítulos locais', 'Downloads'])
-        self.work_progress.setMinimumHeight(120)
-        self.work_progress.setMaximumHeight(160)
-        layout.addWidget(self.work_progress, 1)
-        self.recent = QTextEdit()
-        self.recent.setReadOnly(True)
-        self.recent.setFixedHeight(65)
-        layout.addWidget(self.recent)
-        self.buttons(layout, [('Abrir PDFs', self.open_output), ('Consultar novos capítulos', self.update_all),
-                              ('Relatórios', self.open_download_reports)])
-
     def add_ui(self):
-        layout = self.page("Adicionar obra", "Cole uma URL pública e autorizada. Analise, confira os capítulos e escolha o que baixar.")
-        row = QHBoxLayout()
-        self.url = QLineEdit()
-        self.url.setPlaceholderText("https://fonte-autorizada.com/manga/obra")
-        self.url.setAccessibleName("URL da obra ou capítulo")
-        self.url.returnPressed.connect(self.analyze)
-        row.addWidget(self.url, 1)
-        self.analyze_button = QPushButton("Analisar URL")
-        self.analyze_button.clicked.connect(self.analyze)
-        row.addWidget(self.analyze_button)
-        layout.addLayout(row)
-        batch_toggle = QPushButton('Vários links')
-        batch_toggle.setObjectName('link')
-        batch_toggle.setCheckable(True)
-        layout.addWidget(batch_toggle, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.batch_panel = QWidget()
+        layout = self.page("Adicionar obra", "Confira a obra, escolha os capítulos e o app gera um PDF para cada um.", scroll=False)
+        self.batch_panel = QFrame()
+        self.batch_panel.setObjectName("card")
         batch_layout = QVBoxLayout(self.batch_panel)
-        batch_layout.setContentsMargins(0, 0, 0, 0)
+        batch_layout.setContentsMargins(18, 14, 18, 14)
+        title = QLabel("Vários links de uma vez")
+        title.setObjectName("sectionTitle")
+        batch_layout.addWidget(title)
         self.batch_urls = QTextEdit()
-        self.batch_urls.setMaximumHeight(95)
-        self.batch_urls.setPlaceholderText('Um link por linha. Prioriza PT-BR e pula PDFs já prontos.')
+        self.batch_urls.setMaximumHeight(100)
+        self.batch_urls.setPlaceholderText('Um link por linha. Prioriza português e pula capítulos que já têm PDF.')
         batch_layout.addWidget(self.batch_urls)
-        self.batch_button = QPushButton('Baixar lista de links')
-        self.batch_button.clicked.connect(self.download_links)
-        batch_layout.addWidget(self.batch_button)
         import threading
         self.batch_cancelled = threading.Event()
-        self.batch_cancel = QPushButton('Parar lista')
+        row = QHBoxLayout()
+        self.batch_button = QPushButton('Baixar todos os links')
+        self.batch_button.setObjectName('primary')
+        self.batch_button.clicked.connect(self.download_links)
+        row.addWidget(self.batch_button)
+        self.batch_cancel = QPushButton('Parar')
         self.batch_cancel.setEnabled(False)
         self.batch_cancel.clicked.connect(self.batch_cancelled.set)
-        batch_layout.addWidget(self.batch_cancel)
-        batch_toggle.toggled.connect(self.batch_panel.setVisible)
+        row.addWidget(self.batch_cancel)
+        row.addStretch()
+        close = QPushButton('Fechar')
+        close.setObjectName('ghost')
+        close.clicked.connect(self.batch_panel.hide)
+        row.addWidget(close)
+        batch_layout.addLayout(row)
         self.batch_panel.hide()
         layout.addWidget(self.batch_panel)
-        preview_row = QHBoxLayout()
+        self.add_empty = QLabel("Cole o link de uma obra no campo lá em cima e clique em Analisar.\n"
+                                "Também dá para colar o link de um capítulo só.")
+        self.add_empty.setObjectName("caption")
+        self.add_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.add_empty, 1)
+        self.add_body = QWidget()
+        body = QVBoxLayout(self.add_body)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(12)
+        header = QHBoxLayout()
+        header.setSpacing(20)
         self.preview_cover = QLabel("Capa")
-        self.preview_cover.setFixedSize(90, 125)
+        self.preview_cover.setObjectName("cover")
+        self.preview_cover.setFixedSize(120, 172)
         self.preview_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview_row.addWidget(self.preview_cover)
-        self.preview_text = QLabel("Sua prévia aparecerá aqui.")
-        self.preview_text.setTextFormat(Qt.TextFormat.PlainText)
-        self.preview_text.setWordWrap(True)
-        preview_row.addWidget(self.preview_text, 1)
-        layout.addLayout(preview_row)
+        header.addWidget(self.preview_cover, alignment=Qt.AlignmentFlag.AlignTop)
+        info = QVBoxLayout()
+        info.setSpacing(8)
+        name_label = QLabel("Nome da obra")
+        name_label.setObjectName("faint")
+        info.addWidget(name_label)
         self.work_name = QLineEdit()
         self.work_name.setPlaceholderText("Nome da obra (você pode corrigir antes de baixar)")
-        layout.addWidget(self.work_name)
+        self.work_name.setStyleSheet("font-size: 18px; font-weight: 700;")
+        info.addWidget(self.work_name)
+        self.preview_meta = QLabel()
+        self.preview_meta.setObjectName("accentText")
+        info.addWidget(self.preview_meta)
+        self.preview_text = QLabel("Sua prévia aparecerá aqui.")
+        self.preview_text.setObjectName("caption")
+        self.preview_text.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_text.setWordWrap(True)
+        self.preview_text.setMaximumHeight(80)
+        info.addWidget(self.preview_text)
+        info.addStretch()
+        header.addLayout(info, 1)
+        body.addLayout(header)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
         self.chapter_language = QComboBox()
         self.chapter_language.addItem("Todos os idiomas", "")
         self.chapter_language.currentIndexChanged.connect(self.filter_preview_chapters)
         self.chapter_language.hide()
-        layout.addWidget(self.chapter_language)
-        self.skip_existing = QCheckBox('Pular capítulos com PDF já pronto')
-        self.skip_existing.setChecked(True)
-        layout.addWidget(self.skip_existing)
-        self.chapter_selection = QListWidget()
-        layout.addWidget(self.chapter_selection, 1)
-        select = QHBoxLayout()
-        for title, state in (("Selecionar todos", Qt.CheckState.Checked), ("Limpar seleção", Qt.CheckState.Unchecked)):
+        toolbar.addWidget(self.chapter_language)
+        for title, state in (("Marcar todos", Qt.CheckState.Checked), ("Desmarcar todos", Qt.CheckState.Unchecked)):
             button = QPushButton(title)
             button.clicked.connect(lambda checked=False, value=state: self.select_all(value))
-            select.addWidget(button)
+            toolbar.addWidget(button)
         self.range = QLineEdit()
-        self.range.setPlaceholderText("Posições: 1-20, 35, 50-60")
-        select.addWidget(self.range)
-        button = QPushButton("Selecionar intervalo")
+        self.range.setPlaceholderText("Intervalo: 1-20, 35, 50-60")
+        self.range.returnPressed.connect(self.select_range)
+        toolbar.addWidget(self.range, 1)
+        button = QPushButton("Aplicar intervalo")
         button.clicked.connect(self.select_range)
-        select.addWidget(button)
-        layout.addLayout(select)
-        self.buttons(layout, [("Baixar e gerar PDFs", lambda: self.confirm_preview(True)),
-                              ("Abrir pasta dos PDFs", self.open_output)])
-
-    async def fetch(self, url):
-        async with HttpClient(self.settings) as client:
-            extractor = Registry(client).select(url)
-            try:
-                manga = await extractor.get_manga_info(url)
-            except ExtractionError:
-                if not self.settings.render_javascript:
-                    raise
-                from app.infrastructure.browser_renderer import BrowserRenderer
-                extractor = Registry(BrowserRenderer(client)).select(url)
-                manga = await extractor.get_manga_info(url)
-            cover = None
-            if manga.cover:
-                try:
-                    cover = await client.image(manga.cover, manga.url)
-                    inspect_image(cover)
-                except (OSError, ValueError, RuntimeError):
-                    cover = None
-                except Exception as exc:
-                    from app.core.exceptions import MangaError
-                    if not isinstance(exc, MangaError):
-                        raise
-            return manga, cover, extractor.name
+        toolbar.addWidget(button)
+        body.addLayout(toolbar)
+        self.chapter_selection = QListWidget()
+        self.chapter_selection.itemChanged.connect(lambda _: self.update_selection_count())
+        body.addWidget(self.chapter_selection, 1)
+        footer = QHBoxLayout()
+        self.skip_existing = QCheckBox('Pular capítulos que já têm PDF')
+        self.skip_existing.setChecked(True)
+        footer.addWidget(self.skip_existing)
+        footer.addStretch()
+        self.confirm_button = QPushButton("Baixar e gerar PDFs")
+        self.confirm_button.setObjectName("primary")
+        self.confirm_button.setMinimumWidth(220)
+        self.confirm_button.clicked.connect(lambda: self.confirm_preview(True))
+        footer.addWidget(self.confirm_button)
+        body.addLayout(footer)
+        self.add_body.hide()
+        layout.addWidget(self.add_body, 1)
 
     def analyze(self):
         if not self.analyze_button.isEnabled():
@@ -542,7 +592,7 @@ class MainWindow(QMainWindow):
         self.batch_button.setText('Preparando a lista…')
         def done(results):
             self.request_refresh()
-            self.show_page(2)
+            self.show_page(PAGE_DOWNLOADS)
             self.statusBar().showMessage(f"{sum('error' not in r for r in results)} obras processadas · "
                 f"{sum(r.get('skipped', 0) for r in results)} PDFs já prontos · "
                 f"{sum('error' in r for r in results)} falhas. Relatório em logs.", 30000)
@@ -568,16 +618,23 @@ class MainWindow(QMainWindow):
         incoming = {c.url: c.title for c in manga.chapters}
         absent = sum(c["url"] not in incoming for c in old)
         changed = sum(c["url"] in incoming and incoming[c["url"]] != c["title"] for c in old)
-        comparison = f"{changed} títulos alterados · {absent} capítulos anteriores ausentes na listagem (preservados).\n" if old else ""
+        ready = sum(state in ("verified", "downloaded", "legacy") for state in self.preview_states.values())
         self.work_name.setText(manga.title)
-        self.preview_text.setText(f"{manga.title}\n{len(manga.chapters)} capítulos únicos · {adapter}\n{comparison}"
-            f"{manga.description[:350]}\n" + ("Listagem da API percorrida." if manga.listing_complete else
-             "Listagem HTML percorrida; conteúdo oculto pode não estar disponível."))
+        self.preview_meta.setText(f"{len(manga.chapters)} capítulos  ·  fonte: {adapter}" + (f"  ·  {ready} já baixados" if ready else ""))
+        notes = []
+        if old and (changed or absent):
+            notes.append(f"{changed} títulos alterados · {absent} capítulos antigos fora da listagem (preservados).")
+        if manga.description:
+            notes.append(manga.description[:300])
+        if not manga.listing_complete:
+            notes.append("Listagem lida pelo HTML do site; capítulos ocultos podem não aparecer.")
+        self.preview_text.setText("\n".join(notes))
         self.preview_cover.clear()
+        self.preview_cover.setText("Sem capa")
         if cover:
             pixmap = QPixmap()
             pixmap.loadFromData(cover)
-            self.preview_cover.setPixmap(pixmap.scaled(90, 125, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            self.preview_cover.setPixmap(pixmap.scaled(120, 172, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         self.chapter_language.blockSignals(True)
         self.chapter_language.clear()
         self.chapter_language.addItem("Todos os idiomas", "")
@@ -589,8 +646,10 @@ class MainWindow(QMainWindow):
         self.chapter_language.setCurrentIndex(max(0, self.chapter_language.findData(preferred)))
         self.chapter_language.blockSignals(False)
         self.filter_preview_chapters()
-        self.show_page(1)
-        self.statusBar().showMessage("Prévia pronta. Selecione os capítulos e confirme.", 15000)
+        self.add_empty.hide()
+        self.add_body.show()
+        self.show_page(PAGE_ADD)
+        self.statusBar().showMessage("Prévia pronta. Escolha os capítulos e clique em Baixar.", 15000)
 
     def filter_preview_chapters(self, *args):
         if not self.preview:
@@ -598,18 +657,27 @@ class MainWindow(QMainWindow):
         manga = self.preview[0]
         language = self.chapter_language.currentData()
         self.preview_chapters = [c for c in manga.chapters if not language or c.language == language]
+        self.chapter_selection.blockSignals(True)
         self.chapter_selection.clear()
         existing = self.preview_states
-        for chapter in self.preview_chapters:
+        for position, chapter in enumerate(self.preview_chapters, 1):
             state = existing.get(chapter.url, "pending")
-            item = QListWidgetItem(f"{chapter.title}   ·   {STATUS.get(state, state)}")
+            label = "já baixado" if state in ("verified", "downloaded", "legacy") else ("" if state == "pending" else STATUS.get(state, state))
+            item = QListWidgetItem(f"{position:>4}.   {chapter.title}" + (f"   ·   {label}" if label else ""))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked if state in ("verified", "downloaded") else Qt.CheckState.Checked)
+            if label == "já baixado":
+                item.setForeground(QColor('#3ccf91'))
             self.chapter_selection.addItem(item)
+        self.chapter_selection.blockSignals(False)
+        self.update_selection_count()
 
     def select_all(self, state):
+        self.chapter_selection.blockSignals(True)
         for i in range(self.chapter_selection.count()):
             self.chapter_selection.item(i).setCheckState(state)
+        self.chapter_selection.blockSignals(False)
+        self.update_selection_count()
 
     def select_range(self):
         try:
@@ -655,7 +723,7 @@ class MainWindow(QMainWindow):
         def complete(result):
             self.request_refresh()
             self.statusBar().showMessage(f"Obra salva · {result[1]} capítulos novos.", 15000)
-            self.show_page(2)
+            self.show_page(PAGE_DOWNLOADS)
         self.persist_busy = True
         self.statusBar().showMessage('Preparando os capítulos para download…')
         def finished():
@@ -663,53 +731,63 @@ class MainWindow(QMainWindow):
         self.job(persist, complete, finished)
 
     def queue_ui(self):
-        layout = self.page('Downloads', 'Dois capítulos em paralelo por padrão. Aqui ficam só tarefas atuais e falhas recentes.')
+        layout = self.page('Downloads', '', scroll=False)
         hero = QFrame()
-        hero.setObjectName('queueHero')
+        hero.setObjectName('card')
         content = QVBoxLayout(hero)
-        content.setContentsMargins(22, 18, 22, 18)
-        self.queue_hint = QLabel('Sua fila está pronta para uma nova história.')
+        content.setContentsMargins(20, 16, 20, 16)
+        content.setSpacing(8)
+        self.queue_hint = QLabel('Nenhum download em andamento.')
         self.queue_hint.setObjectName('sectionTitle')
         self.queue_hint.setWordWrap(True)
         content.addWidget(self.queue_hint)
+        self.queue_detail = QLabel('')
+        self.queue_detail.setObjectName('caption')
+        content.addWidget(self.queue_detail)
         self.queue_progress = QProgressBar()
         self.queue_progress.setTextVisible(False)
         content.addWidget(self.queue_progress)
         layout.addWidget(hero)
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.queue_buttons = {}
-        for label, action in [('Pausar', 'pause'), ('Retomar', 'resume'), ('Tentar novamente', 'retry')]:
+        for label, action in [('Pausar', 'pause'), ('Retomar', 'resume'), ('Tentar de novo', 'retry')]:
             button = QPushButton(label)
             button.setToolTip('Aplica aos capítulos selecionados. Sem seleção, aplica à fila inteira.')
             button.clicked.connect(lambda checked=False, value=action: self.queue_action(value))
             self.queue_buttons[action] = button
             row.addWidget(button)
-        row.addStretch()
+        self.queue_search = QLineEdit()
+        self.queue_search.setPlaceholderText('Filtrar por obra, capítulo ou erro…')
+        self.queue_search.setClearButtonEnabled(True)
+        self.queue_search.textChanged.connect(self.filter_queue)
+        row.addWidget(self.queue_search, 1)
         for label, callback in [('Abrir PDFs', self.open_output), ('Relatórios', self.open_download_reports)]:
             button = QPushButton(label)
-            button.setObjectName('link')
+            button.setObjectName('ghost')
             button.clicked.connect(callback)
             row.addWidget(button)
         layout.addLayout(row)
         self.queue_table = table(['Obra / capítulo', 'Status', 'Progresso', 'Erro'])
-        self.queue_search = QLineEdit()
-        self.queue_search.setPlaceholderText('Buscar obra, capítulo ou erro na fila…')
-        self.queue_search.textChanged.connect(self.filter_queue)
-        layout.addWidget(self.queue_search)
-        self.queue_table.verticalHeader().setDefaultSectionSize(64)
+        header = self.queue_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.queue_table.verticalHeader().setDefaultSectionSize(54)
         self.queue_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.queue_table.itemDoubleClicked.connect(self.show_task_error)
         self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.queue_table.customContextMenuRequested.connect(self.queue_menu)
         self.queue_table.itemSelectionChanged.connect(self.update_queue_buttons)
         layout.addWidget(self.queue_table, 1)
-        self.empty_queue = QLabel('Tudo em dia.\n\nAdicione uma obra para começar. Seus PDFs ficam na pasta escolhida.')
+        self.empty_queue = QLabel('Tudo em dia.\n\nCole o link de uma obra lá em cima para baixar mais capítulos.')
         self.empty_queue.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_queue.setWordWrap(True)
-        self.empty_queue.setObjectName('sectionTitle')
+        self.empty_queue.setObjectName('caption')
         layout.addWidget(self.empty_queue, 1)
-        hint = QLabel('Clique com o botão direito em um capítulo para cancelar ou remover da fila.')
-        hint.setObjectName('caption')
+        hint = QLabel('Clique duas vezes numa falha para ver detalhes · botão direito cancela ou remove da lista.')
+        hint.setObjectName('faint')
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -879,9 +957,9 @@ class MainWindow(QMainWindow):
         fill(self.queue_table, rows)
         if changed_order:
             self.queue_table.clearSelection()
+        colors = {'complete': '#3ccf91', 'failed': '#ff6b7a', 'running': '#ff8466', 'paused': '#f0b44c'}
         for i, task in enumerate(self.task_rows):
-            colors = {'complete': '#4abf94', 'failed': '#ec7b85', 'running': '#9988ff', 'paused': '#d8af61'}
-            self.queue_table.item(i, 1).setForeground(QColor(colors.get(task['status'], '#8993a9')))
+            self.queue_table.item(i, 1).setForeground(QColor(colors.get(task['status'], '#8e8c99')))
         self.queue_table.setVisible(bool(rows))
         self.empty_queue.setVisible(not rows)
         for i, task in enumerate(self.task_rows):
@@ -891,32 +969,31 @@ class MainWindow(QMainWindow):
         self.filter_queue()
         active = [t for t in self.task_rows if t["status"] == "running"]
         failed = self.failed_tasks
-        completed = sum(t["status"] == "complete" for t in all_tasks)
         pending = sum(t["status"] in ("queued", "paused", "running") for t in self.task_rows)
         self.books.update_mangas(mangas)
         self.drive.panel.set_mangas(mangas)
         self.update_queue_buttons()
-        for label, value in zip(self.stat_values, (len(mangas), pending, sum(m['completed'] or 0 for m in mangas))):
-            label.setText(str(value))
-        self.stats.setText(f"{len(active)} em andamento · {pending} na fila · {len(failed)} precisam de atenção")
+        self.nav.set_badge(1, pending)
         current = next(iter(active), None)
-        self.queue_hint.setText(f"{current['manga']} · {current['chapter']}" if current else
-                                ('Downloads pausados. Retome quando quiser.' if any(t['status']=='paused' for t in self.task_rows) else
+        paused = any(t['status'] == 'paused' for t in self.task_rows)
+        self.queue_hint.setText(f"Baixando {current['manga']} · {current['chapter']}" if current else
+                                ('Downloads pausados. Clique em Retomar quando quiser.' if paused else
                                  (f'{pending} capítulos aguardando download.' if pending else
-                                  (f'{len(failed)} capítulos com falha anterior. Use Tentar novamente; os detalhes ficam nos logs.' if failed else 'Tudo em dia. Seus relatórios estão salvos.'))))
+                                  (f'{len(failed)} capítulos falharam. Use Tentar de novo.' if failed else 'Nenhum download em andamento.'))))
+        self.queue_detail.setText(f"{len(active)} em andamento · {pending} na fila · {len(failed)} com falha")
         self.queue_progress.setRange(0, current['total'] if current and current['total'] else 1)
         self.queue_progress.setValue(current['done'] if current else 0)
         self.queue_progress.setVisible(bool(current))
-        denominator = completed + pending + len(failed)
-        self.general_progress.setRange(0, denominator or 1)
-        self.general_progress.setValue(completed)
-        self.general_progress.setFormat("%p% das tarefas de capítulos concluídas" if denominator else "Fila vazia")
-        fill(self.work_progress, [[m["title"], f"{m['completed'] or 0}/{m['chapters']}",
-              f"{sum(t['status']=='running' and t['manga']==m['title'] for t in self.task_rows)} ativas"] for m in mangas])
-        text = ("Adicionadas recentemente: " + ", ".join(m["title"] for m in recent) + "\n\nFalhas recentes:\n" +
-                "\n".join(f"{e['created']} · {e['message']}" for e in errors))
-        if self.recent.toPlainText() != text:
-            self.recent.setPlainText(text)
+        if current:
+            self.activity_title.setText(f"Baixando · {pending} na fila")
+            self.activity_text.setText(f"{current['manga']}\n{current['chapter']}")
+            self.activity_bar.setRange(0, current['total'] or 1)
+            self.activity_bar.setValue(current['done'])
+            self.activity_bar.show()
+        else:
+            self.activity_title.setText('Downloads pausados' if paused else (f'{len(failed)} falhas' if failed else 'Nada baixando'))
+            self.activity_text.setText(f'{pending} na fila' if pending else ('Abra Downloads para tentar de novo' if failed else 'Cole um link para começar'))
+            self.activity_bar.hide()
 
     def import_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Importar biblioteca (sem alterar arquivos)")
@@ -961,7 +1038,7 @@ class MainWindow(QMainWindow):
             box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if box.exec() == QMessageBox.StandardButton.Yes:
                 self.library.enqueue([cid for _, ids, _ in results for cid in ids])
-                self.show_page(2)
+                self.show_page(PAGE_DOWNLOADS)
         self.job(lambda: asyncio.run(update()), display)
 
     def open_output(self):
@@ -984,20 +1061,22 @@ class MainWindow(QMainWindow):
         if path:
             self.job(lambda: recover_downloads(self.library, Path(path)), self.recovery_finished)
 
-    def diagnostic_ui(self):
-        layout = self.page("Diagnóstico dos arquivos", "Verifique imagens ausentes ou corrompidas e repare os capítulos com falha.")
+    def diagnostic_ui(self, layout):
+        body = self.card(layout, "Manutenção", "Verifica imagens ausentes ou corrompidas e repara capítulos com falha.")
         self.diagnostic_table = table(["Obra", "Capítulo", "Integridade", "Problemas"])
         self.diagnostic_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        layout.addWidget(self.diagnostic_table, 1)
-        self.buttons(layout, [("Verificar biblioteca", self.diagnose), ("Reparar selecionados", self.repair),
-                              ("Exportar erros", self.export_errors), ("Diagnóstico do sistema", self.system_diagnostic), ("Recuperar pasta movida", self.recover_folder)])
+        self.diagnostic_table.setMinimumHeight(180)
+        body.addWidget(self.diagnostic_table)
+        self.buttons(body, [("Verificar biblioteca", self.diagnose), ("Reparar selecionados", self.repair),
+                            ("Recuperar pasta movida", self.recover_folder), ("Exportar erros", self.export_errors),
+                            ("Info do sistema", self.system_diagnostic)])
         self.diagnostic_text = QTextEdit()
         self.diagnostic_text.setReadOnly(True)
-        self.diagnostic_text.setMaximumHeight(150)
-        layout.addWidget(self.diagnostic_text)
+        self.diagnostic_text.setMaximumHeight(110)
+        body.addWidget(self.diagnostic_text)
 
     def diagnose(self):
-        self.show_page(3)
+        self.show_page(PAGE_SETTINGS)
         self.statusBar().showMessage("Verificando arquivos locais…")
         def display(results):
             self.diagnostic_rows = results
@@ -1010,7 +1089,7 @@ class MainWindow(QMainWindow):
         ids = [self.diagnostic_rows[i.row()]["id"] for i in self.diagnostic_table.selectionModel().selectedRows()]
         valid = [c["id"] for cid in ids for c in self.db.query("SELECT id FROM chapters WHERE id=? AND url IS NOT NULL", (cid,))]
         self.library.enqueue(valid)
-        self.show_page(2)
+        self.show_page(PAGE_DOWNLOADS)
         self.request_refresh()
 
     def export_errors(self):
@@ -1034,16 +1113,19 @@ class MainWindow(QMainWindow):
         self.job(inspect, self.diagnostic_text.setPlainText)
 
     def settings_ui(self):
-        layout = self.page("Do seu jeito", "Escolha onde guardar os PDFs e o tema que combina com você.")
+        layout = self.page("Ajustes", "")
+        body = self.card(layout, "Biblioteca e aparência")
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(10)
         self.destination = QLineEdit(self.settings.library)
         folder_row = QHBoxLayout()
         folder_row.addWidget(self.destination)
-        choose = QPushButton("Escolher pasta")
+        choose = QPushButton("Escolher…")
         choose.clicked.connect(self.choose_folder)
         folder_row.addWidget(choose)
-        form.addRow("Pasta dos downloads", folder_row)
+        form.addRow("Pasta dos PDFs", folder_row)
         self.theme = QComboBox()
         self.theme.addItems(["Escuro", "Claro"])
         self.theme.setCurrentIndex(self.settings.theme == "light")
@@ -1051,25 +1133,30 @@ class MainWindow(QMainWindow):
         self.download_workers = QSpinBox()
         self.download_workers.setRange(1, 3)
         self.download_workers.setValue(self.settings.download_workers)
-        form.addRow("Capítulos simultâneos", self.download_workers)
-        layout.addLayout(form)
+        form.addRow("Capítulos ao mesmo tempo", self.download_workers)
+        body.addLayout(form)
+        note = QLabel("Mudar a pasta vale para obras novas; as obras já baixadas continuam onde estão.")
+        note.setObjectName("faint")
+        note.setWordWrap(True)
+        body.addWidget(note)
         toggle = QPushButton('Opções avançadas')
         toggle.setObjectName('link')
         toggle.setCheckable(True)
-        layout.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        body.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignLeft)
         self.advanced_settings = QWidget()
         advanced = QVBoxLayout(self.advanced_settings)
-        advanced.setContentsMargins(0, 8, 0, 8)
+        advanced.setContentsMargins(0, 0, 0, 0)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setHorizontalSpacing(18)
         advanced.addLayout(form)
         toggle.toggled.connect(self.advanced_settings.setVisible)
         self.advanced_settings.hide()
-        self.javascript = QCheckBox("Renderizar com Chromium se o HTML não reconhecer o conteúdo")
+        self.javascript = QCheckBox("Usar Chromium quando o site precisar de JavaScript")
         self.javascript.setChecked(self.settings.render_javascript)
-        form.addRow("JavaScript opcional", self.javascript)
+        form.addRow("JavaScript", self.javascript)
         self.setting_spins = {}
-        for key, label, low, high in (("per_domain", "Conexões por domínio", 1, 4),
+        for key, label, low, high in (("per_domain", "Conexões por site", 1, 4),
                                       ("timeout", "Tempo limite (s)", 5, 120), ("retries", "Tentativas", 1, 5),
                                       ("max_image_mb", "Tamanho máximo por imagem (MB)", 1, 200),
                                       ("max_listing_pages", "Limite de páginas de listagem", 1, 1000)):
@@ -1082,12 +1169,14 @@ class MainWindow(QMainWindow):
         self.naming.addItems(["{title}", "Capítulo {number} - {title}"])
         self.naming.setCurrentText(self.settings.chapter_pattern)
         form.addRow("Nome do capítulo", self.naming)
-        layout.addWidget(self.advanced_settings)
-        self.buttons(layout, [("Salvar configurações", self.save_settings), ("Backup dos registros", self.backup), ("Exportar configurações", self.export_settings),
-                              ("Importar configurações", self.import_settings), ("Abrir logs", self.open_logs)])
-        info = QLabel("Atualizações do aplicativo: instalação manual de versões publicadas pelo mantenedor.\n"
-                      "Alterar a pasta afeta obras novas; os downloads existentes continuam em seus locais registrados.\n"
-                      "Use somente fontes com permissão. Conteúdo que exige login, CAPTCHA ou acesso restrito será informado.")
+        body.addWidget(self.advanced_settings)
+        self.buttons(body, [("Salvar ajustes", self.save_settings)], primary=("Salvar ajustes",))
+        self.diagnostic_ui(layout)
+        body = self.card(layout, "Seus dados", "Backup dos registros (não inclui imagens), configurações e registros técnicos.")
+        self.buttons(body, [("Backup dos registros", self.backup), ("Exportar ajustes", self.export_settings),
+                            ("Importar ajustes", self.import_settings), ("Abrir logs", self.open_logs)])
+        info = QLabel("Use somente fontes que você tem permissão para acessar. Conteúdo com login, CAPTCHA ou acesso restrito é informado e não é baixado.")
+        info.setObjectName("faint")
         info.setWordWrap(True)
         layout.addWidget(info)
         layout.addStretch()
@@ -1138,7 +1227,11 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_root / "logs")))
 
     def apply_theme(self):
-        self.setStyleSheet(stylesheet(self.settings.theme == 'dark'))
+        dark = self.settings.theme == 'dark'
+        self.setStyleSheet(stylesheet(dark))
+        from app.ui.theme import colors
+        palette = colors(dark)
+        self.nav.recolor(palette['muted'], palette['accent'])
 
     def closeEvent(self, event):
         self.drive.stop()
@@ -1167,3 +1260,118 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         event.accept()
+
+    def sidebar_ui(self):
+        side = QWidget()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(220)
+        layout = QVBoxLayout(side)
+        layout.setContentsMargins(14, 18, 14, 14)
+        layout.setSpacing(4)
+        brand_row = QHBoxLayout()
+        mark = QLabel("M")
+        mark.setObjectName("brandMark")
+        mark.setFixedSize(32, 32)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand_row.addWidget(mark)
+        brand = QLabel("Manga Manager")
+        brand.setObjectName("brand")
+        brand_row.addWidget(brand, 1)
+        layout.addLayout(brand_row)
+        sub = QLabel("Seus mangás em PDF")
+        sub.setObjectName("brandSub")
+        layout.addWidget(sub)
+        layout.addSpacing(18)
+        self.nav = Navigation()
+        for name, glyph in NAV_ITEMS:
+            self.nav.add(name, glyph)
+        self.download_badge = self.nav.badge(1)
+        layout.addWidget(self.nav)
+        layout.addStretch()
+        self.activity = QFrame()
+        self.activity.setObjectName("activity")
+        self.activity.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.activity.mouseReleaseEvent = lambda event: self.show_page(PAGE_DOWNLOADS)
+        box = QVBoxLayout(self.activity)
+        box.setContentsMargins(12, 10, 12, 12)
+        box.setSpacing(4)
+        self.activity_title = QLabel("Nada baixando")
+        self.activity_title.setObjectName("activityTitle")
+        box.addWidget(self.activity_title)
+        self.activity_text = QLabel("Cole um link para começar")
+        self.activity_text.setObjectName("activityText")
+        self.activity_text.setWordWrap(True)
+        box.addWidget(self.activity_text)
+        self.activity_bar = QProgressBar()
+        self.activity_bar.setObjectName("thin")
+        self.activity_bar.setTextVisible(False)
+        self.activity_bar.hide()
+        box.addWidget(self.activity_bar)
+        layout.addWidget(self.activity)
+        version = QLabel(f"v{__version__}")
+        version.setObjectName("faint")
+        layout.addWidget(version)
+        return side
+
+    def topbar_ui(self):
+        bar = QFrame()
+        bar.setObjectName("topbar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(28, 14, 28, 14)
+        row.setSpacing(10)
+        self.url = QLineEdit()
+        self.url.setObjectName("linkInput")
+        self.url.setPlaceholderText("Cole aqui o link de um mangá ou capítulo  (MangaDex, MangaLivre, FlorManga…)")
+        self.url.setAccessibleName("URL da obra ou capítulo")
+        self.url.setClearButtonEnabled(True)
+        self.url.returnPressed.connect(self.analyze)
+        row.addWidget(self.url, 1)
+        self.analyze_button = QPushButton("Analisar")
+        self.analyze_button.setObjectName("primary")
+        self.analyze_button.setMinimumWidth(110)
+        self.analyze_button.clicked.connect(self.analyze)
+        row.addWidget(self.analyze_button)
+        batch = QPushButton("Vários links")
+        batch.setObjectName("ghost")
+        batch.clicked.connect(self.open_batch)
+        row.addWidget(batch)
+        return bar
+
+    def open_batch(self):
+        self.batch_panel.show()
+        self.show_page(PAGE_ADD)
+        self.batch_urls.setFocus()
+
+    def card(self, layout, title=None, caption=None):
+        frame = QFrame()
+        frame.setObjectName("card")
+        body = QVBoxLayout(frame)
+        body.setContentsMargins(20, 16, 20, 18)
+        body.setSpacing(10)
+        if title:
+            label = QLabel(title)
+            label.setObjectName("sectionTitle")
+            body.addWidget(label)
+        if caption:
+            text = QLabel(caption)
+            text.setObjectName("caption")
+            text.setWordWrap(True)
+            body.addWidget(text)
+        layout.addWidget(frame)
+        return body
+
+    def open_work_folder(self, mid):
+        rows = self.db.query("SELECT folder FROM mangas WHERE id=?", (mid,))
+        if rows and rows[0]['folder']:
+            path = Path(rows[0]['folder'])
+            target = path / 'PDF' if (path / 'PDF').is_dir() else path
+            if target.exists():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+                return
+        self.statusBar().showMessage('A pasta desta obra ainda não existe. Baixe um capítulo primeiro.', 8000)
+
+    def update_selection_count(self):
+        if not hasattr(self, 'confirm_button'):
+            return
+        count = sum(self.chapter_selection.item(i).checkState() == Qt.CheckState.Checked for i in range(self.chapter_selection.count()))
+        self.confirm_button.setText(f"Baixar {count} capítulos" if count else "Baixar e gerar PDFs")

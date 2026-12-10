@@ -1,3 +1,25 @@
+# Android 1.0 (3.0.0-android) — 10/12/2026 — App para tablet
+
+- Novo app Android em `android/`: biblioteca, capítulos salvos dentro do app, leitor imersivo
+  (vertical ou página a página, retoma a página), fila de downloads em segundo plano,
+  checagem semanal de capítulos novos com notificação e botão "Verificar agora".
+- Reaproveita os extratores Python do PC (MangaLivre, FlorManga, MangaDex, HTML) via Chaquopy.
+- Extras: compartilhar link do navegador para o app, exportar capítulo em PDF, backup da biblioteca.
+- `app/core/security.py` não exige mais aiohttp só para importar `validate_url`.
+
+# 3.0.0 — 09/12/2026 — Novo visual, leitor imersivo e Drive sem configuração
+
+- Interface redesenhada: 4 seções (Biblioteca, Downloads, Google Drive, Ajustes), campo de link sempre visível no topo,
+  progresso do download na barra lateral e tema escuro/claro com destaque vermelhão.
+- Biblioteca com "Continuar lendo", estante de capas com barra de leitura e selo de capítulos para baixar,
+  página da obra com capa, filtros (não lidos, com PDF, não baixados) e "Baixar o que falta".
+- Leitor no estilo MangaPlus: páginas centralizadas em fundo preto, controles que somem sozinhos,
+  barra de páginas, larguras de leitura, atalhos (setas, espaço, N/P, F11) e aviso ao retomar de onde parou.
+- Google Drive sem API: copia os PDFs para a pasta do app oficial Google Drive para computador (detectada
+  automaticamente), uma subpasta por obra, sem OAuth, sem Google Cloud e sem login que expira.
+- Correção: PDFs já existentes sem recibo no catálogo eram recusados ("PDF existente sem confirmação de
+  integridade"). Agora são reconhecidos quando batem com as imagens, ou guardados como ".anterior" e refeitos.
+
 # 2.5.0 — 19/11/2026 — Google Drive integrado
 
 - Conexão OAuth Desktop com PKCE e retorno local; credenciais protegidas com DPAPI.
@@ -74,6 +96,61 @@
 - Tentativas limitadas para bloqueio temporário de arquivos pelo Windows.
 
 # Changelog
+
+## Android 1.4.0 (3.4.0-android) — 10/12/2026
+
+- Sincronização entre aparelhos da mesma conta Google: obras, lista de capítulos, capítulos lidos, onde parou e estrelas (users/{uid}/library no Firestore). Capítulos baixados continuam só no aparelho.
+- Conflitos: aparelho sem mudanças recebe o estado da nuvem; se os dois mudaram, junta (lido em qualquer um conta como lido, vale o progresso mais recente).
+- Obra removida num aparelho sai dos outros (a não ser que tenha capítulos baixados lá).
+- mangalivre.to e listagem genérica: capítulos de outras obras da barra lateral não entram mais; limite por página 60 MB.
+
+## Android 1.3.0 (3.3.0-android) — 10/12/2026
+
+- Comunidade reorganizada em abas: Início (obras compartilhadas com você, comentários e conquistas), Membros, Ranking (geral e 7 dias) e Meu perfil.
+- Perfil de cada pessoa: foto, estrelas, posição no ranking, o que está lendo e a biblioteca com capas; qualquer obra pode ser adicionada com um toque.
+- Compartilhar obra com amigos escolhidos (ou todos); só quem recebe é avisado.
+- Leitura de capítulo e notas não geram mais aviso nem notificação.
+- Notificação de comentário abre direto no capítulo comentado (adiciona a obra se preciso).
+- Leitor decodifica as páginas na resolução original (zoom mais nítido); PDF exportado não reduz mais páginas normais.
+
+## Android 1.2.1 (3.2.1-android) — 10/12/2026
+
+- Corrige a leitura dos amigos que não aparecia: cada membro é lido pelo próprio perfil e a leitura é publicada ao abrir o app e sempre que a biblioteca muda.
+- Botão de compartilhar obra com o grupo no topo da tela da obra.
+- Aba Avisos na comunidade: leu capítulos (somados em 6 h), deu estrelas, adicionou obra, recomendou, comentou, terminou a obra e marcos de estrelas. Obras de avisos podem ser adicionadas com um toque.
+- Notificações do grupo numa notificação só, no máximo de hora em hora, com escolha entre tudo, só o importante ou nenhuma; contador na aba Amigos.
+- Regras do Firestore com a coleção de avisos (é preciso publicar de novo no console).
+
+## Android 1.2.0 (3.2.0-android) — 10/12/2026
+
+- Atualização remota: ao abrir (no máximo a cada 12 h) ou em Ajustes > Procurar atualização, o app consulta o GitHub Releases (tag `android-vX.Y.Z`), baixa o APK novo e abre o instalador do Android, que instala por cima sem perder a biblioteca.
+- `publicar-versao.bat` gera o APK, sobe a versão e publica a release com um clique.
+
+## Android 1.1.0 (3.1.0-android) — 10/12/2026
+
+- Comunidade (Firebase, plano grátis): aba Amigos com login Google, grupo por código de convite, o que cada um está lendo e onde parou, estrelas (1 por capítulo lido) e opção de esconder a própria leitura.
+- Recomendar obra para o grupo: o amigo vê a capa e adiciona à biblioteca com um toque.
+- Notas de 1 a 5 para obras e capítulos, com a média do grupo.
+- Fim do capítulo com anterior, próximo, lista de capítulos, nota e comentários do grupo.
+- Botão de print no leitor: manda a página atual com obra, capítulo e página para o WhatsApp.
+- Regras de segurança em `android/firestore.rules`. Nenhuma página de mangá é enviada ao servidor.
+
+## Android 1.0.3 (3.0.3-android) — 10/12/2026
+
+- Obras de sites que bloqueiam o download voltam a ser lidas online no leitor do próprio app (toque, setas, lista de capítulos, zoom). A página do site fica como plano B, no botão de globo do leitor.
+
+## Android 1.0.2 (3.0.2-android) — 10/12/2026
+
+- Obras de sites com verificação anti-robô ficam marcadas como "só leitura online": a página da obra explica o motivo, esconde os botões de baixar e oferece "Tentar baixar de novo".
+- Leitura online pelo próprio site dentro do app (navegador embutido), com capítulo anterior, lista de capítulos, próximo e progresso marcado. O app não contorna a proteção do site.
+- `testar-app.bat`: liga o emulador, instala o APK mais novo de `dist` e abre o app.
+
+## Android 1.0.1 (3.0.1-android) — 10/12/2026
+
+- Leitor: um toque mostra os controles suavemente (capítulo anterior, lista de capítulos, próximo); só dois toques rolam ou viram a página.
+- Leitor: lista de todos os capítulos da obra, aberta no capítulo atual, com marcação de lidos e baixados.
+- Leitor vertical: zoom de pinça (até 3x), arrastar para os lados com zoom e botão para tirar o zoom.
+- Downloads: quando o site responde com verificação anti-robô (ex.: HTTP 403 do leitor.borutoexplorer.com.br), o erro diz isso com clareza. O app não contorna esse bloqueio.
 
 ## 2.0.2 — 2026-10-10
 
