@@ -220,6 +220,7 @@ private fun RecommendDialog(manga: Manga, onDone: () -> Unit) {
                         androidx.compose.material3.Checkbox(p.uid in chosen, { chosen = if (it) chosen + p.uid else chosen - p.uid })
                         Avatar(p.photo, p.name, 28)
                         Text("  ${p.name}", maxLines = 1)
+                        if (p.library.any { it.url == manga.url }) Text("  · já tem", color = Ink.faint, fontSize = 12.sp)
                     }
                 }
                 if (members.size > 1) TextButton(onClick = { chosen = if (chosen.size == members.size) emptySet() else members.map { it.uid }.toSet() }) {
@@ -236,7 +237,9 @@ private fun RecommendDialog(manga: Manga, onDone: () -> Unit) {
                     // Todos marcados = compartilha com o grupo (quem entrar depois também vê).
                     val to = if (chosen.size == members.size) emptyList() else chosen.toList()
                     val r = runCatching { C.recommend(manga, note, to) }
-                    Toast.makeText(context, if (r.isSuccess) "Compartilhado" else r.exceptionOrNull()?.message ?: "Falhou", Toast.LENGTH_SHORT).show()
+                    val msg = r.fold({ n -> when (n) { 0 -> "Você já tinha compartilhado com essas pessoas"; -1 -> "Compartilhado com o grupo"; else -> "Compartilhado com $n pessoa(s)" } },
+                        { it.message ?: "Falhou" })
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     busy = false; onDone()
                 }
             }) { Text("Compartilhar") }

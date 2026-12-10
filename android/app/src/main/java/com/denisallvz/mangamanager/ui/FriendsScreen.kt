@@ -226,7 +226,8 @@ private fun HomeFeed(openManga: (String) -> Unit, openReader: (String, String) -
     val shares by Community.shares.collectAsStateWithLifecycle()
     val mangas by Library.mangas.collectAsStateWithLifecycle()
     val myUid = Community.myUid
-    val forMe = shares.filter { it.uid != myUid && it.visibleTo(myUid) }
+    // Um cartão por pessoa + obra (versões antigas criavam um novo a cada envio).
+    val forMe = shares.filter { it.uid != myUid && it.visibleTo(myUid) }.distinctBy { it.uid to it.mangaUrl }
     val feed = events.filter { it.type in setOf("comment", "stars", "done") && it.visibleTo(myUid) }
     if (forMe.isEmpty() && feed.isEmpty()) {
         EmptyState("Nada por aqui ainda", "Obras que os amigos compartilharem com você, comentários nos capítulos e conquistas da turma aparecem aqui.")
@@ -442,7 +443,10 @@ private fun ShareCard(s: Community.Share, libraryId: String?, openManga: (String
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (libraryId != null) OutlinedButton(onClick = { openManga(libraryId) }) { Text("Abrir") }
+                if (libraryId != null) {
+                    OutlinedButton(onClick = { openManga(libraryId) }) { Text("Abrir") }
+                    Text("  Já está na sua biblioteca", color = Ink.faint, fontSize = 12.sp)
+                }
                 else Button(enabled = !busy, onClick = {
                     busy = true
                     scope.launch {

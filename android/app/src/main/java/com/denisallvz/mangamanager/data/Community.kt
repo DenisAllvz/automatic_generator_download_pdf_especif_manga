@@ -384,15 +384,31 @@ object Community {
 
     // ---------------------------------------------------------------- recomendações
 
-    suspend fun recommend(manga: Manga, note: String, to: List<String> = emptyList()) {
+    /**
+     * Compartilha a obra. Cada pessoa tem um só compartilhamento por obra: compartilhar de novo
+     * junta os destinatários no mesmo cartão (sem duplicar) e só avisa quem ainda não tinha recebido.
+     * Devolve quantas pessoas novas receberam (-1 = o grupo todo).
+     */
+    suspend fun recommend(manga: Manga, note: String, to: List<String> = emptyList()): Int {
         val u = auth.currentUser ?: error("Entre com o Google primeiro.")
         val gid = _me.value?.groupId?.takeIf { it.isNotBlank() } ?: error("Entre em um grupo primeiro.")
-        db.collection("groups").document(gid).collection("shares").add(mapOf(
+        val ref = db.collection("groups").document(gid).collection("shares").document("${u.uid}_${manga.id}")
+        val old = ref.get().await().takeIf { it.exists() }
+        val oldTo = (old?.get("to") as? List<*>)?.filterIsInstance<String>()
+        // Lista vazia = grupo todo.
+        val merged = when { oldTo == null -> to; oldTo.isEmpty() || to.isEmpty() -> emptyList(); else -> (oldTo + to).distinct() }
+        val fresh = when { oldTo == null -> to; oldTo.isEmpty() -> emptyList(); to.isEmpty() -> null; else -> to - oldTo.toSet() }
+        if (old != null && fresh != null && fresh.isEmpty()) return 0 // já tinha mandado para essas pessoas
+        val now = System.currentTimeMillis()
+        val trimmed = note.trim().take(300).ifBlank { old?.getString("note").orEmpty() }
+        ref.set(mapOf(
             "uid" to u.uid, "name" to (u.displayName ?: ""), "photo" to (u.photoUrl?.toString() ?: ""),
             "mangaUrl" to manga.url, "title" to manga.title, "cover" to manga.coverUrl,
-            "note" to note.trim().take(300), "createdAt" to System.currentTimeMillis(), "to" to to,
+            "note" to trimmed, "createdAt" to now, "to" to merged,
         )).await()
-        postEvent("share_${manga.id}_${System.currentTimeMillis()}", "share", manga, text = note.trim().take(300), to = to)
+        // O aviso vai só para quem é novo (fresh == null: passou a ser para o grupo todo).
+        postEvent("share_${manga.id}", "share", manga, text = trimmed, to = fresh ?: emptyList())
+        return if (merged.isEmpty()) -1 else fresh?.size ?: -1
     }
 
     fun deleteShare(id: String) {
