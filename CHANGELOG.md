@@ -1,3 +1,12 @@
+# Android 1.0 (3.0.0-android) — 10/12/2026 — App para tablet
+
+- Novo app Android em `android/`: biblioteca, capítulos salvos dentro do app, leitor imersivo
+  (vertical ou página a página, retoma a página), fila de downloads em segundo plano,
+  checagem semanal de capítulos novos com notificação e botão "Verificar agora".
+- Reaproveita os extratores Python do PC (MangaLivre, FlorManga, MangaDex, HTML) via Chaquopy.
+- Extras: compartilhar link do navegador para o app, exportar capítulo em PDF, backup da biblioteca.
+- `app/core/security.py` não exige mais aiohttp só para importar `validate_url`.
+
 # 3.0.0 — 09/12/2026 — Novo visual, leitor imersivo e Drive sem configuração
 
 - Interface redesenhada: 4 seções (Biblioteca, Downloads, Google Drive, Ajustes), campo de link sempre visível no topo,
