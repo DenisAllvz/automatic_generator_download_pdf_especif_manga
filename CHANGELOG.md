@@ -97,6 +97,11 @@
 
 # Changelog
 
+## Android 1.2.0 (3.2.0-android) — 10/12/2026
+
+- Atualização remota: ao abrir (no máximo a cada 12 h) ou em Ajustes > Procurar atualização, o app consulta o GitHub Releases (tag `android-vX.Y.Z`), baixa o APK novo e abre o instalador do Android, que instala por cima sem perder a biblioteca.
+- `publicar-versao.bat` gera o APK, sobe a versão e publica a release com um clique.
+
 ## Android 1.1.0 (3.1.0-android) — 10/12/2026
 
 - Comunidade (Firebase, plano grátis): aba Amigos com login Google, grupo por código de convite, o que cada um está lendo e onde parou, estrelas (1 por capítulo lido) e opção de esconder a própria leitura.

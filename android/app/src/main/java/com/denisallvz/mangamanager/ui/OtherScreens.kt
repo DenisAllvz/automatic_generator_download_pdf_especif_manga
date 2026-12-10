@@ -223,6 +223,31 @@ fun SettingsScreen() {
             }
             Text("O backup guarda a lista de obras, capítulos e onde você parou (não as imagens).", color = Ink.faint, fontSize = 12.sp)
 
+            Section("Atualização do app")
+            val update by com.denisallvz.mangamanager.data.AppUpdate.state.collectAsStateWithLifecycle()
+            val U = com.denisallvz.mangamanager.data.AppUpdate
+            Text("Versão instalada: ${U.currentVersion(context)}", modifier = Modifier.padding(vertical = 6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(enabled = update !is com.denisallvz.mangamanager.data.AppUpdate.State.Checking &&
+                    update !is com.denisallvz.mangamanager.data.AppUpdate.State.Downloading,
+                    onClick = { scope.launch { U.check(context) } }) { Text("Procurar atualização") }
+                val status = when (val st = update) {
+                    is com.denisallvz.mangamanager.data.AppUpdate.State.Checking -> "Procurando…"
+                    is com.denisallvz.mangamanager.data.AppUpdate.State.UpToDate -> "Você está na versão mais nova."
+                    is com.denisallvz.mangamanager.data.AppUpdate.State.Available -> "Versão ${st.release.version} disponível."
+                    is com.denisallvz.mangamanager.data.AppUpdate.State.Downloading -> "Baixando…"
+                    is com.denisallvz.mangamanager.data.AppUpdate.State.Failed -> st.message
+                    else -> ""
+                }
+                Text(status, color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
+            }
+            (update as? com.denisallvz.mangamanager.data.AppUpdate.State.Available)?.let { st ->
+                Button(onClick = { scope.launch { U.downloadAndInstall(context, st.release) } }, modifier = Modifier.padding(top = 8.dp)) {
+                    Text("Atualizar para ${st.release.version}")
+                }
+            }
+            Text("O app procura versões novas sozinho ao abrir (no máximo duas vezes por dia).", color = Ink.faint, fontSize = 12.sp)
+
             Section("Sobre")
             Text("Manga Manager 3.0 para Android. Usa os mesmos extratores do app de PC (MangaLivre, FlorManga, MangaDex e HTML genérico), " +
                 "respeita o robots.txt dos sites e baixa com calma para não sobrecarregar ninguém.", color = Ink.muted, fontSize = 13.sp,

@@ -17,8 +17,8 @@ android {
         applicationId = "com.denisallvz.mangamanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "3.1.0-android"
+        versionCode = 6
+        versionName = "3.2.0-android"
         ndk {
             // Python 3.13 no Android existe para processadores 64 bits.
             abiFilters += listOf("arm64-v8a", "x86_64")

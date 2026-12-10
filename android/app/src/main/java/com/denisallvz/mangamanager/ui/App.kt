@@ -1,6 +1,8 @@
 package com.denisallvz.mangamanager.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -115,6 +117,7 @@ private fun Home(
         }
     }
 
+    UpdatePrompt()
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink.bg).safeDrawingPadding()) {
         if (maxWidth >= 600.dp) {
             Row(Modifier.fillMaxSize()) {
@@ -162,3 +165,50 @@ private fun TabIcon(t: Tab, count: Int) {
         Icon(t.icon, t.label)
     } else Icon(t.icon, t.label)
 }
+
+/** Ao abrir o app, procura versão nova no GitHub (no máximo a cada 12 h) e oferece atualizar. */
+@Composable
+private fun UpdatePrompt() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val state by com.denisallvz.mangamanager.data.AppUpdate.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { com.denisallvz.mangamanager.data.AppUpdate.check(context, auto = true) }
+    var hidden by rememberSaveable { mutableStateOf<String?>(null) }
+    when (val s = state) {
+        is com.denisallvz.mangamanager.data.AppUpdate.State.Available -> if (hidden != s.release.version) UpdateDialog(
+            s.release, onLater = { hidden = s.release.version },
+            onUpdate = { scope.launch { com.denisallvz.mangamanager.data.AppUpdate.downloadAndInstall(context, s.release) } })
+        is com.denisallvz.mangamanager.data.AppUpdate.State.Downloading -> androidx.compose.material3.AlertDialog(
+            onDismissRequest = {}, confirmButton = {}, containerColor = Ink.surface,
+            title = { Text("Baixando a versão ${s.release.version}") },
+            text = {
+                Column {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { if (s.total > 0) s.done / s.total.toFloat() else 0f }, color = Ink.accent,
+                        modifier = Modifier.padding(vertical = 8.dp))
+                    Text("${formatBytes(s.done)} de ${formatBytes(s.total)}", color = Ink.muted, fontSize = 13.sp)
+                }
+            })
+        else -> {}
+    }
+}
+
+@Composable
+fun UpdateDialog(release: com.denisallvz.mangamanager.data.AppUpdate.Release, onLater: () -> Unit, onUpdate: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val needsPermission = !com.denisallvz.mangamanager.data.AppUpdate.canInstall(context)
+    androidx.compose.material3.AlertDialog(onDismissRequest = onLater, containerColor = Ink.surface,
+        title = { Text("Versão ${release.version} disponível") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text("Você está na ${com.denisallvz.mangamanager.data.AppUpdate.currentVersion(context)}. A atualização instala por cima e mantém a biblioteca e os capítulos baixados.",
+                    color = Ink.muted, fontSize = 13.sp)
+                if (release.notes.isNotBlank()) Text(release.notes.take(1500), fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+                if (needsPermission) Text("Na primeira vez o Android pede para permitir que o Manga Manager instale apps. Permita, volte e toque em Atualizar de novo.",
+                    color = Ink.warning, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+        },
+        confirmButton = { androidx.compose.material3.Button(onClick = onUpdate) { Text("Atualizar agora") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onLater) { Text("Depois") } })
+}
+
