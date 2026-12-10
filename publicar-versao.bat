@@ -8,8 +8,12 @@ cd /d "%~dp0"
 where gh >nul 2>&1 || (echo Instale o GitHub CLI: https://cli.github.com & pause & exit /b 1)
 gh auth status >nul 2>&1
 if errorlevel 1 (
-  echo Primeiro login no GitHub. Siga as perguntas abaixo [escolha GitHub.com, HTTPS e "Login with a web browser"].
-  gh auth login
+  echo Primeiro login no GitHub.
+  echo 1. Copie o codigo de 8 letras que aparece abaixo [ex.: ABCD-1234].
+  echo 2. Aperte Enter: o navegador abre em github.com/login/device.
+  echo 3. Cole o codigo, clique em Continue e depois em Authorize github.
+  echo.
+  gh auth login --web --hostname github.com --git-protocol https --skip-ssh-key
   if errorlevel 1 (echo Login nao concluido. & pause & exit /b 1)
 )
 
