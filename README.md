@@ -1,115 +1,84 @@
-# Manga Manager 3.0.0
+# Manga Manager para Android
 
-Aplicativo desktop Windows para baixar, organizar, verificar e exportar capítulos de
-fontes públicas compatíveis e autorizadas. Evolui os dois scripts existentes;
-os originais estão preservados em `legacy/`. Não altera os PDFs existentes.
+App Android (celular e tablet) para acompanhar, baixar e ler mangás de sites públicos,
+com uma comunidade de amigos para compartilhar obras, notas e comentários.
 
-## Executar
-Windows x64, Python 3.11+ (desenvolvimento validado com 3.13):
+## O que o app faz
 
-```powershell
-python -m venv venv
-.\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\venv\Scripts\python.exe main.py
+- **Biblioteca:** cole o link de uma obra (ou de um capítulo) e o app guarda a lista de capítulos.
+  Começa vazia; cada pessoa monta a sua.
+- **Downloads:** os capítulos ficam salvos dentro do app, byte a byte como vêm do site, e abrem sem internet.
+  A fila continua em segundo plano.
+- **Capítulos novos:** checagem automática semanal (com notificação) e manual pelo botão de atualizar.
+- **Leitor:** vertical contínuo ou por páginas, na resolução original. Um toque mostra os controles
+  (capítulo anterior, lista de capítulos, próximo, print para o WhatsApp); dois toques rolam a página;
+  pinça para zoom. No fim do capítulo: nota e comentários do grupo.
+- **Leitura online:** sites que bloqueiam download automático continuam legíveis no leitor do app.
+- **Comunidade (Firebase, plano grátis):** login com Google, grupo por código de convite e abas
+  Início, Membros, Ranking e Meu perfil. Compartilhar obras com amigos escolhidos, notas de 1 a 5,
+  1 estrela por capítulo lido e notificações com controle (comentário abre direto no capítulo).
+- **Atualização remota:** o app procura versões novas no GitHub Releases e instala por cima,
+  sem perder a biblioteca.
+
+Nenhuma página de mangá passa pelo servidor: a comunidade só troca nome, link, capa, capítulo,
+notas e comentários.
+
+## Sites suportados
+
+| Site | Download | Leitura online |
+|---|---|---|
+| MangaDex (`mangadex.org/title/...`) | sim | sim |
+| FlorManga (`flormanga.com`) | sim | sim |
+| MangaLivre (`mangalivre.net`, `.com`, `.blog`, `.to`) | sim | sim |
+| Boruto Explorer (`leitor.borutoexplorer.com.br`) | não (verificação anti-robô do site) | sim |
+| Outros sites WordPress "Madara" (`/manga/nome-da-obra/`) | geralmente | geralmente |
+
+O app respeita o `robots.txt`, baixa com intervalo entre pedidos e **não contorna** bloqueios
+ou verificações anti-robô. Use apenas conteúdo que você pode acessar.
+
+## Instalar (amigos)
+
+1. Baixe o `.apk` da [última versão](../../releases) (ou receba pelo WhatsApp como documento).
+2. Abra o arquivo e permita "instalar apps desconhecidos" quando o Android pedir.
+3. Na aba **Amigos**, entre com o Google e digite o código do grupo.
+
+As próximas versões chegam pelo próprio app (aviso ao abrir ou **Ajustes > Procurar atualização**).
+
+## Publicar uma versão nova
+
+Na pasta do projeto, dê dois cliques em `publicar-versao.bat`. Ele pergunta o número da versão e
+o que mudou, gera o APK assinado, salva no Git e publica a release `android-vX.Y.Z` no GitHub
+(precisa do GitHub CLI com login: `gh auth login --web`).
+
+Para testar no emulador antes: `testar-app.bat` instala o APK mais novo de `dist/` no AVD `MM_Tablet`.
+
+## Configuração que não vai para o Git
+
+- `android/app/google-services.json`: baixado do console do Firebase (projeto da comunidade).
+  Sem ele o app compila, mas a aba Amigos fica desligada.
+- `android/app/debug-sign.keystore`: a chave que assina o APK (cópia em `dist/android-assinatura`).
+  **Guarde bem:** sem a mesma chave, os aparelhos recusam as atualizações.
+- Regras do Firestore: `android/firestore.rules`. Depois de mudar, cole no console do Firebase
+  (Firestore Database > Regras) e publique.
+
+## Estrutura
+
+```
+android/            app Android (Kotlin + Jetpack Compose)
+  app/src/main/java/.../data   biblioteca, downloads, comunidade, atualização
+  app/src/main/java/.../ui     telas (biblioteca, obra, leitor, amigos, ajustes)
+  app/src/main/python          ponte para os extratores (Chaquopy)
+  firestore.rules              regras de segurança da comunidade
+app/                extratores de sites em Python, usados pelo Android (e pelo antigo app de PC)
+tests/              testes dos extratores e do núcleo (pytest)
+tools/              scripts de apoio (versão do APK)
+docs/app-pc/        documentação do antigo app de Windows, guardada como histórico
 ```
 
-`app_manga.py` continua sendo uma entrada válida. A CLI aceita capítulo direto:
+## Desenvolvimento
 
-```powershell
-.\venv\Scripts\python.exe download_manga.py https://fonte-autorizada.example/chapter-1 capitulo.pdf
-```
+- Android: Android Studio ou `android\gradlew.bat :app:assembleRelease` (JDK 17, SDK 35).
+- Extratores: `python -m venv venv`, `venv\Scripts\pip install -r requirements-dev.txt`,
+  `venv\Scripts\python -m pytest -q tests`.
 
-O domínio acima é ilustrativo. Use apenas conteúdo que você pode acessar e baixar.
-O executável fica em `dist/MangaManager-3.0.0/MangaManager.exe`; distribua a pasta inteira.
-Consulte [GUIA_BUILD.md](GUIA_BUILD.md) para o pacote portátil e suas limitações.
-
-## Fluxo
-Adicionar obra → analisar URL → conferir metadados e capítulos → selecionar → baixar.
-As páginas temporárias são removidas após o PDF validado. Um único catálogo oculto
-`.manga-manager.sqlite3` por obra guarda metadados, retomada e integridade dos PDFs.
-Os JSONs antigos reconhecidos são migrados e removidos após verificar a cópia salva.
-A biblioteca e a fila ficam em SQLite. Capítulos interrompidos oferecem retomada
-por página: arquivos completos válidos são reutilizados; o arquivo incompleto é
-reiniciado, sem assumir que o servidor oferece Range confiável.
-
-* Interface Qt com biblioteca de capas, leitor nativo e temas escuro/claro.
-* Atualizações da fila em segundo plano, sem recriar controles por capítulo.
-* Cliques repetidos durante o cadastro de uma obra não iniciam cadastros duplicados.
-* Adaptadores HTML, paginação, lazy loading, srcset, metadados e JSON-LD hasPart.
-* MangaDex pela API oficial: título da obra, traduções, filtro de idioma e páginas originais.
-* FlorManga: obra ou capítulo direto, sem confundir navegação com paginação.
-* Dois capítulos simultâneos por padrão (ajuste de 1 a 3), com limites por fonte.
-* Pausa, retomada e nova tentativa com seleção opcional; cancelamento pelo botão direito.
-* Imagens verificadas por assinatura, decodificação e hash; estados de certeza explícitos.
-* PDF automático por capítulo, validado antes de marcar a tarefa como concluída.
-* Downloads mostram obra/capítulo, status, porcentagem e erro.
-* Organização em pasta por obra, com PDFs na subpasta `PDF`; com biblioteca de capas e leitor de PDF integrado.
-* Recuperação automática de imagens já baixadas e de pastas movidas dentro do destino.
-* Repetir uma conversão com falha reutiliza imagens locais, inclusive sem conexão.
-* Nome da obra editável antes de baixar; MangaLivre remove títulos repetidos de capítulos.
-* Conversão compatível com WebP, paleta, transparência e páginas longas.
-* Consulta de novos capítulos, diagnóstico, backup e relatórios de falha.
-
-## Novidades 3.0.0
-
-- Visual novo: Biblioteca, Downloads, Google Drive e Ajustes; campo de link sempre no topo.
-- "Continuar lendo", estante de capas com progresso e página da obra com filtros.
-- Leitor imersivo no estilo MangaPlus: páginas centralizadas no preto, controles que somem,
-  retoma de onde parou. Atalhos: setas, espaço, N/P (capítulo), F11, Ctrl +/-.
-- Google Drive sem API: instale o app oficial "Google Drive para computador"; o Manga Manager
-  encontra o "Meu Drive" sozinho e copia os PDFs para `Meu Drive/Mangás/<Obra>`.
-- PDFs existentes sem recibo deixam de travar a fila.
-
-## Atualização 2.5.0
-
-- Nova aba Google Drive, com seleção de pasta e prévia compacta por obra.
-- Reconhece PDFs já enviados manualmente pelo conteúdo, mesmo renomeados.
-- Upload em blocos, cancelamento e retomada; credenciais protegidas pelo Windows.
-- Preserva arquivos remotos diferentes e informa conflitos.
-
-## Recursos anteriores — 2.4.0
-
-- Dois capítulos em paralelo, com uma conversão PDF por vez; concorrência configurável.
-- PDF é o arquivo final: páginas temporárias só são removidas após validação.
-- Biblioteca com capas, todos os capítulos, seleção múltipla e marcação de leitura em massa.
-- Renomeação persistente e selo verde quando todos os capítulos estiverem lidos.
-- Leitor PDF nativo: rolagem contínua, zoom, tela cheia, páginas e capítulos adjacentes.
-- Posição de leitura persistida dentro da página; conclusão automática ao chegar ao fim.
-- Downloads sem histórico visual, com falhas antigas resumidas e scroll visível.
-- Schema SQLite 2, migração preservando capítulos, tarefas e preferências anteriores.
-
-Google Drive (3.0): cópia para a pasta sincronizada do Google Drive para computador, sem credenciais. O cliente da API (2.5) continua no código, mas não aparece mais na interface. Android e sincronização de progresso de leitura não fazem parte desta versão Windows.
-Referências e medições históricas: [REFERENCIAS.md](REFERENCIAS.md).
-
-## Compatibilidade e limites
-Boruto Explorer e MangaLivre possuem seletores herdados, testados em HTML simulado.
-Na atualização 2.0.1, MangaLivre.blog retornou Vagabond e 328 capítulos; MangaDex
-foi validado com a obra solicitada, capítulo PT-BR completo e PDF de 14 páginas.
-Na 2.0.2, FlorManga foi validado com a obra Raeliana (158 capítulos na listagem)
-e o capítulo 1: 8 imagens baixadas e PDF com 8 páginas.
-Isso não comprova compatibilidade com todos os títulos. O fallback só aceita estruturas de
-leitor reconhecidas; não baixa todas as imagens de uma página arbitrária.
-HTML público é o modo padrão. Na instalação Python há fallback Chromium opcional,
-ativado em Configurações e usado somente quando o HTML não reconhece a obra/páginas.
-Instale Playwright e execute `python -m playwright install chromium`.
-O browser não está incluído no exe. Listas parcialmente visíveis, APIs interativas
-e layouts diferentes podem exigir adaptador próprio. Não há bypass de
-DRM, login, CAPTCHA ou paywall. Conteúdo escondido não permite afirmar completude.
-
-O fallback Chromium foi validado apenas com DOM/JavaScript simulado e rede interceptada,
-não com fontes reais. O programa consulta robots.txt, mas isso não substitui autorização do titular.
-Ele bloqueia URLs locais/privadas, inclusive DNS e redirecionamentos. Não há flag
-de produção para desativar essa proteção. Os testes isolam servidores locais.
-
-Dados ficam em `%LOCALAPPDATA%/MangaManager`, ou ao lado do exe em modo portátil.
-PDFs vão para a pasta escolhida; imagens de páginas são temporárias. Não apague a pasta de dados para atualizar.
-
-## Verificar
-```powershell
-.\venv\Scripts\python.exe -m pytest -q
-.\venv\Scripts\python.exe main.py --data-dir tmp/smoke-data --smoke-test tmp/smoke.json --screenshot tmp/ui.png
-```
-
-Evidências e cenários: [VALIDACAO.md](VALIDACAO.md). Guia de uso:
-[MANUAL_USUARIO.md](MANUAL_USUARIO.md). Camadas e manutenção:
-[ARQUITETURA.md](ARQUITETURA.md) e [GUIA_EXTRATORES.md](GUIA_EXTRATORES.md).
+O histórico de mudanças está em [CHANGELOG.md](CHANGELOG.md).
