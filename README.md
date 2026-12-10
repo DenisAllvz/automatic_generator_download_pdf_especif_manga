@@ -1,4 +1,4 @@
-# Manga Manager 2.5.0
+# Manga Manager 3.0.0
 
 Aplicativo desktop Windows para baixar, organizar, verificar e exportar capítulos de
 fontes públicas compatíveis e autorizadas. Evolui os dois scripts existentes;
@@ -20,7 +20,7 @@ python -m venv venv
 ```
 
 O domínio acima é ilustrativo. Use apenas conteúdo que você pode acessar e baixar.
-O executável fica em `dist/MangaManager-2.5.0/MangaManager.exe`; distribua a pasta inteira.
+O executável fica em `dist/MangaManager-3.0.0/MangaManager.exe`; distribua a pasta inteira.
 Consulte [GUIA_BUILD.md](GUIA_BUILD.md) para o pacote portátil e suas limitações.
 
 ## Fluxo
@@ -50,6 +50,16 @@ reiniciado, sem assumir que o servidor oferece Range confiável.
 * Conversão compatível com WebP, paleta, transparência e páginas longas.
 * Consulta de novos capítulos, diagnóstico, backup e relatórios de falha.
 
+## Novidades 3.0.0
+
+- Visual novo: Biblioteca, Downloads, Google Drive e Ajustes; campo de link sempre no topo.
+- "Continuar lendo", estante de capas com progresso e página da obra com filtros.
+- Leitor imersivo no estilo MangaPlus: páginas centralizadas no preto, controles que somem,
+  retoma de onde parou. Atalhos: setas, espaço, N/P (capítulo), F11, Ctrl +/-.
+- Google Drive sem API: instale o app oficial "Google Drive para computador"; o Manga Manager
+  encontra o "Meu Drive" sozinho e copia os PDFs para `Meu Drive/Mangás/<Obra>`.
+- PDFs existentes sem recibo deixam de travar a fila.
+
 ## Atualização 2.5.0
 
 - Nova aba Google Drive, com seleção de pasta e prévia compacta por obra.
@@ -68,7 +78,7 @@ reiniciado, sem assumir que o servidor oferece Range confiável.
 - Downloads sem histórico visual, com falhas antigas resumidas e scroll visível.
 - Schema SQLite 2, migração preservando capítulos, tarefas e preferências anteriores.
 
-Google Drive: conexão da conta pelo navegador, pasta existente, comparação por conteúdo e envio apenas dos PDFs faltantes. Envio automático opcional com o aplicativo aberto. A primeira conexão exige uma credencial OAuth Desktop própria no Google Cloud; veja o manual. Android e sincronização de progresso de leitura não fazem parte desta versão Windows.
+Google Drive (3.0): cópia para a pasta sincronizada do Google Drive para computador, sem credenciais. O cliente da API (2.5) continua no código, mas não aparece mais na interface. Android e sincronização de progresso de leitura não fazem parte desta versão Windows.
 Referências e medições históricas: [REFERENCIAS.md](REFERENCIAS.md).
 
 ## Compatibilidade e limites

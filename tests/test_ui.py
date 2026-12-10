@@ -37,7 +37,7 @@ def spin(app, condition, limit=3):
 
 
 def test_screens_selection_and_queue_commands(window, qt_app):
-    assert window.stack.count() == 7
+    assert window.stack.count() == 5
     assert window.reader is None
     window.show_preview((Manga("Teste", "https://example.org/manga", chapters=[Chapter(f"Chapter {i}", f"https://example.org/chapter-{i}") for i in range(1, 4)]), None, "fixture"))
     window.range.setText("1-2")
@@ -48,7 +48,7 @@ def test_screens_selection_and_queue_commands(window, qt_app):
     window.manager.command(task["id"], "pause")
     window.refresh_queue()
     assert window.queue_table.item(0, 1).text() == "Pausado"
-    assert window.general_progress.value() == 0
+    assert window.activity_title.text() == 'Downloads pausados'
 
 
 def test_analysis_worker_does_not_block_gui(window, qt_app):
@@ -80,13 +80,13 @@ def test_worker_error_visible(window, qt_app):
 
 def test_resizing_and_light_theme(window, qt_app):
     window.resize(960, 650)
-    window.nav.setCurrentRow(4)
+    window.nav.setCurrentRow(3)
     qt_app.processEvents()
     assert window.width() == 960
     assert window.height() == 650
     window.settings.theme = "light"
     window.apply_theme()
-    assert "#f1f4fa" in window.styleSheet()
+    assert "#f5f2ec" in window.styleSheet()
 
 
 def test_download_worker_progress_and_clean_shutdown(window, qt_app, image_bytes):
@@ -167,7 +167,7 @@ def test_actual_queue_buttons_apply_without_selection_and_respect_selection(wind
     assert window.db.tasks()[0]['status'] == 'queued'
     window.db.execute("UPDATE tasks SET status='failed',error='Falha simulada'")
     window.refresh_queue()
-    buttons['Tentar novamente'].click()
+    buttons['Tentar de novo'].click()
     spin(qt_app, lambda: not window.jobs)
     assert window.db.tasks()[0]['status'] == 'queued'
     mid, ids = window.library.add(Manga('Outra', 'https://example.org/other', chapters=[Chapter('Capítulo 2', 'https://example.org/other/2')]))
@@ -196,8 +196,10 @@ def test_dashboard_utility_buttons_present_and_open_folders(window, monkeypatch)
     urls = []
     monkeypatch.setattr(QDesktopServices, 'openUrl', lambda url: urls.append(url.toLocalFile()) or True)
     buttons = {b.text(): b for b in window.findChildren(QPushButton)}
-    buttons['Novo download'].click()
-    assert window.nav.currentRow() == 2
+    buttons['Vários links'].click()
+    from app.ui.main_window import PAGE_ADD
+    assert window.stack.currentIndex() == PAGE_ADD and window.batch_panel.isVisible()
+    assert window.nav.currentRow() == -1
     buttons['Abrir PDFs'].click()
     buttons['Relatórios'].click()
     assert len(urls) == 2

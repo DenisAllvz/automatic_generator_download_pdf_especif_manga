@@ -1,3 +1,16 @@
+# 3.0.0 — 09/12/2026 — Novo visual, leitor imersivo e Drive sem configuração
+
+- Interface redesenhada: 4 seções (Biblioteca, Downloads, Google Drive, Ajustes), campo de link sempre visível no topo,
+  progresso do download na barra lateral e tema escuro/claro com destaque vermelhão.
+- Biblioteca com "Continuar lendo", estante de capas com barra de leitura e selo de capítulos para baixar,
+  página da obra com capa, filtros (não lidos, com PDF, não baixados) e "Baixar o que falta".
+- Leitor no estilo MangaPlus: páginas centralizadas em fundo preto, controles que somem sozinhos,
+  barra de páginas, larguras de leitura, atalhos (setas, espaço, N/P, F11) e aviso ao retomar de onde parou.
+- Google Drive sem API: copia os PDFs para a pasta do app oficial Google Drive para computador (detectada
+  automaticamente), uma subpasta por obra, sem OAuth, sem Google Cloud e sem login que expira.
+- Correção: PDFs já existentes sem recibo no catálogo eram recusados ("PDF existente sem confirmação de
+  integridade"). Agora são reconhecidos quando batem com as imagens, ou guardados como ".anterior" e refeitos.
+
 # 2.5.0 — 19/11/2026 — Google Drive integrado
 
 - Conexão OAuth Desktop com PKCE e retorno local; credenciais protegidas com DPAPI.
