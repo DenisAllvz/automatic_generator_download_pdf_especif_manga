@@ -245,10 +245,11 @@ private fun BlockedNotice(manga: Manga) {
     Column(Modifier.padding(top = 10.dp).fillMaxWidth()
         .background(Ink.warning.copy(alpha = .10f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
         .padding(12.dp)) {
-        Text("Esta obra só pode ser lida online", color = Ink.warning, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        Text("O site ${manga.url.substringAfter("//").substringBefore("/")} usa uma verificação anti-robô que impede o app " +
-            "de baixar as páginas. O app não força a passagem por essa proteção. Toque em um capítulo para ler pelo próprio " +
-            "site aqui dentro, como num navegador; o progresso continua sendo marcado. Para ter a obra no tablet, adicione-a por outro site.",
+        Text("Esta obra não pode ser baixada, só lida online", color = Ink.warning, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text("O site ${manga.url.substringAfter("//").substringBefore("/")} usa uma verificação anti-robô que recusa os downloads " +
+            "do app, e o app não força a passagem por essa proteção. Toque em um capítulo para ler online no leitor do app. " +
+            "Se as páginas não carregarem, o botão de globo no topo do leitor abre a página do próprio site. " +
+            "Para ter a obra salva no tablet, adicione-a por outro site.",
             color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
         Text("Tentar baixar de novo", color = Ink.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 8.dp).clickable {

@@ -78,6 +78,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.material.icons.outlined.ZoomOutMap
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -128,9 +129,10 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
         onDispose { controller.show(WindowInsetsCompat.Type.systemBars()); view.keepScreenOn = false }
     }
 
-    // Site que bloqueia downloads automáticos: lê pela própria página do site, num navegador embutido.
-    if (manga.downloadBlocked && !chapter.downloaded) {
-        WebChapterReader(manga, chapter, previous, next, onClose, openChapter)
+    // Plano B para sites que bloqueiam downloads: abrir a própria página do site, como num navegador.
+    var siteMode by remember { mutableStateOf(false) }
+    if (siteMode && !chapter.downloaded) {
+        WebChapterReader(manga, chapter, previous, next, onClose = { siteMode = false }, openChapter)
         return
     }
 
@@ -203,6 +205,8 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
                     Text(manga.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                     Text(chapter.title + if (!chapter.downloaded) " · online" else "", color = Color(0xFF9B9B9B), fontSize = 12.sp, maxLines = 1)
                 }
+                if (manga.downloadBlocked && !chapter.downloaded)
+                    IconButton(onClick = { siteMode = true }) { Icon(Icons.Outlined.Public, "Abrir pela página do site", tint = Color.White) }
                 Box {
                     IconButton(onClick = { modeMenu = true; touch++ }) { Icon(Icons.AutoMirrored.Outlined.ChromeReaderMode, "Modo de leitura", tint = Color.White) }
                     DropdownMenu(modeMenu, { modeMenu = false }) {

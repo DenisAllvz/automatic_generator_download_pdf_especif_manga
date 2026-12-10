@@ -97,6 +97,10 @@
 
 # Changelog
 
+## Android 1.0.3 (3.0.3-android) — 10/12/2026
+
+- Obras de sites que bloqueiam o download voltam a ser lidas online no leitor do próprio app (toque, setas, lista de capítulos, zoom). A página do site fica como plano B, no botão de globo do leitor.
+
 ## Android 1.0.2 (3.0.2-android) — 10/12/2026
 
 - Obras de sites com verificação anti-robô ficam marcadas como "só leitura online": a página da obra explica o motivo, esconde os botões de baixar e oferece "Tentar baixar de novo".
