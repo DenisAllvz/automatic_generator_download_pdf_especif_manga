@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.debounce
 
 /**
  * Comunidade de amigos (Firebase, plano grátis).
@@ -61,6 +63,16 @@ object Community {
 
     data class Rating(val uid: String, val mangaId: String, val chapterId: String, val stars: Int)
 
+    /** Aviso do grupo: read, add, rate, share, comment, stars (marco de estrelas), done (terminou a obra). */
+    data class Event(
+        val id: String, val uid: String, val name: String, val photo: String, val type: String,
+        val mangaId: String, val mangaUrl: String, val title: String, val cover: String,
+        val chapter: String, val count: Int, val stars: Int, val text: String, val createdAt: Long,
+    ) {
+        /** Recomendações, comentários e conquistas: o que vale notificação no modo "só o importante". */
+        val important get() = type in setOf("share", "comment", "stars", "done")
+    }
+
     data class Comment(
         val id: String, val uid: String, val name: String, val photo: String,
         val mangaId: String, val chapterId: String, val chapterTitle: String, val text: String, val createdAt: Long,
@@ -85,6 +97,36 @@ object Community {
     val shares: StateFlow<List<Share>> = _shares.asStateFlow()
     private val _ratings = MutableStateFlow<List<Rating>>(emptyList())
     val ratings: StateFlow<List<Rating>> = _ratings.asStateFlow()
+    private val _events = MutableStateFlow<List<Event>>(emptyList())
+    val events: StateFlow<List<Event>> = _events.asStateFlow()
+    /** Último problema de acesso ao Firebase (ex.: regras antigas), para mostrar na aba Amigos. */
+    private val _problem = MutableStateFlow("")
+    val problem: StateFlow<String> = _problem.asStateFlow()
+    /** Quando abri os avisos pela última vez (para o contador na aba). */
+    private val _seenAt = MutableStateFlow(0L)
+    val seenAt: StateFlow<Long> = _seenAt.asStateFlow()
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private val prefs get() = appContext!!.getSharedPreferences("community", Context.MODE_PRIVATE)
+
+    /** 0 = nenhuma notificação, 1 = só o importante, 2 = tudo. */
+    var notifyLevel: Int
+        get() = prefs.getInt("notifyLevel", 1)
+        set(v) { prefs.edit().putInt("notifyLevel", v).apply() }
+
+    fun markSeen() {
+        val now = System.currentTimeMillis()
+        _seenAt.value = now
+        prefs.edit().putLong("seenAt", now).apply()
+    }
+
+    private fun report(what: String, e: Exception) {
+        Log.w(TAG, what, e)
+        val denied = (e as? com.google.firebase.firestore.FirebaseFirestoreException)?.code ==
+            com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
+        _problem.value = if (denied) "O Firebase recusou o acesso a \"$what\". As regras do Firestore precisam ser atualizadas."
+            else "Falha ao carregar \"$what\": ${e.message}"
+    }
 
     private val auth get() = FirebaseAuth.getInstance()
     private val db get() = FirebaseFirestore.getInstance()
@@ -99,7 +141,9 @@ object Community {
             FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
         }.getOrDefault(false)
         if (!available) return
+        _seenAt.value = prefs.getLong("seenAt", 0)
         auth.addAuthStateListener { a -> onUser(a.currentUser) }
+        watchLibrary()
     }
 
     private fun onUser(u: FirebaseUser?) {
@@ -120,12 +164,32 @@ object Community {
             val gid = p?.groupId.orEmpty()
             if (gid != listenedGroup) { stopGroup(); if (gid.isNotBlank()) listenGroup(gid) }
         }
+        publishProgress(force = true)
     }
 
     private fun stopGroup() {
         groupListeners.forEach { it.remove() }
-        groupListeners = emptyList(); listenedGroup = null
+        memberListeners.values.forEach { it.remove() }
+        groupListeners = emptyList(); memberListeners = emptyMap(); memberProfiles.clear(); listenedGroup = null
         _group.value = null; _members.value = emptyList(); _shares.value = emptyList(); _ratings.value = emptyList()
+        _events.value = emptyList(); _problem.value = ""
+    }
+
+    // Cada membro é lido pelo próprio documento (users/{uid}), sem consulta: funciona com regras simples.
+    private var memberListeners: Map<String, ListenerRegistration> = emptyMap()
+    private val memberProfiles = mutableMapOf<String, Profile>()
+
+    private fun syncMembers(uids: List<String>) {
+        val wanted = uids.toSet()
+        (memberListeners.keys - wanted).forEach { memberListeners[it]?.remove(); memberProfiles.remove(it) }
+        memberListeners = memberListeners.filterKeys { it in wanted } + (wanted - memberListeners.keys).associateWith { uid ->
+            db.collection("users").document(uid).addSnapshotListener { s, e ->
+                if (e != null) { report("perfil de um membro", e); return@addSnapshotListener }
+                if (s == null || !s.exists()) memberProfiles.remove(uid) else memberProfiles[uid] = profileOf(s)
+                _members.value = memberProfiles.values.sortedByDescending { it.updatedAt }
+            }
+        }
+        _members.value = memberProfiles.values.filter { it.uid in wanted }.sortedByDescending { it.updatedAt }
     }
 
     private fun listenGroup(gid: String) {
@@ -133,16 +197,19 @@ object Community {
         val g = db.collection("groups").document(gid)
         groupListeners = listOf(
             g.addSnapshotListener { s, e ->
-                if (e != null || s == null || !s.exists()) { _group.value = null; return@addSnapshotListener }
-                _group.value = Group(gid, s.getString("name").orEmpty(), s.getString("owner").orEmpty(),
+                if (e != null) { report("grupo", e); return@addSnapshotListener }
+                if (s == null || !s.exists()) { _group.value = null; return@addSnapshotListener }
+                val group = Group(gid, s.getString("name").orEmpty(), s.getString("owner").orEmpty(),
                     (s.get("members") as? List<*>)?.filterIsInstance<String>().orEmpty())
+                _group.value = group
+                syncMembers(group.members)
             },
-            db.collection("users").whereEqualTo("groupId", gid).addSnapshotListener { s, e ->
-                if (e != null) { Log.w(TAG, "membros", e); return@addSnapshotListener }
-                _members.value = s?.documents?.map(::profileOf).orEmpty().sortedByDescending { it.updatedAt }
+            g.collection("events").orderBy("createdAt", Query.Direction.DESCENDING).limit(80).addSnapshotListener { s, e ->
+                if (e != null) { report("avisos", e); return@addSnapshotListener }
+                _events.value = s?.documents?.map(::eventOf).orEmpty()
             },
             g.collection("shares").orderBy("createdAt", Query.Direction.DESCENDING).limit(60).addSnapshotListener { s, e ->
-                if (e != null) { Log.w(TAG, "recomendações", e); return@addSnapshotListener }
+                if (e != null) { report("recomendações", e); return@addSnapshotListener }
                 _shares.value = s?.documents?.map { d ->
                     Share(d.id, d.getString("uid").orEmpty(), d.getString("name").orEmpty(), d.getString("photo").orEmpty(),
                         d.getString("mangaUrl").orEmpty(), d.getString("title").orEmpty(), d.getString("cover").orEmpty(),
@@ -150,7 +217,7 @@ object Community {
                 }.orEmpty()
             },
             g.collection("ratings").addSnapshotListener { s, e ->
-                if (e != null) { Log.w(TAG, "notas", e); return@addSnapshotListener }
+                if (e != null) { report("notas", e); return@addSnapshotListener }
                 _ratings.value = s?.documents?.map { d ->
                     Rating(d.getString("uid").orEmpty(), d.getString("mangaId").orEmpty(),
                         d.getString("chapterId").orEmpty(), (d.getLong("stars") ?: 0).toInt())
@@ -158,6 +225,12 @@ object Community {
             },
         )
     }
+
+    fun eventOf(d: DocumentSnapshot) = Event(d.id, d.getString("uid").orEmpty(), d.getString("name").orEmpty(),
+        d.getString("photo").orEmpty(), d.getString("type").orEmpty(), d.getString("mangaId").orEmpty(),
+        d.getString("mangaUrl").orEmpty(), d.getString("title").orEmpty(), d.getString("cover").orEmpty(),
+        d.getString("chapter").orEmpty(), (d.getLong("count") ?: 0).toInt(), (d.getLong("stars") ?: 0).toInt(),
+        d.getString("text").orEmpty(), d.getLong("createdAt") ?: 0)
 
     private fun profileOf(d: DocumentSnapshot): Profile {
         val reading = (d.get("reading") as? Map<*, *>).orEmpty().values.mapNotNull { v ->
@@ -250,13 +323,20 @@ object Community {
         }
 
     private var lastPublish = 0L
+    private var pendingPublish: kotlinx.coroutines.Job? = null
 
     /** Atualiza o que estou lendo e as estrelas. Chamado ao abrir e ao terminar capítulos. */
     fun publishProgress(force: Boolean = false) {
         if (!available) return
         val uid = auth.currentUser?.uid ?: return
         val now = System.currentTimeMillis()
-        if (!force && now - lastPublish < 20_000) return // poupa a cota grátis
+        if (!force && now - lastPublish < 20_000) { // poupa a cota grátis, mas não perde a última leitura
+            if (pendingPublish?.isActive != true) pendingPublish = scope.launch {
+                kotlinx.coroutines.delay(20_000 - (now - lastPublish)); publishProgress(force = true)
+            }
+            return
+        }
+        pendingPublish?.cancel(); pendingPublish = null
         lastPublish = now
         val share = _me.value?.shareReading ?: true
         val data = mutableMapOf<String, Any>("stars" to starsEarned(), "updatedAt" to now)
@@ -276,6 +356,7 @@ object Community {
             "mangaUrl" to manga.url, "title" to manga.title, "cover" to manga.coverUrl,
             "note" to note.trim().take(300), "createdAt" to System.currentTimeMillis(),
         )).await()
+        postEvent("share_${manga.id}", "share", manga, text = note.trim().take(300))
     }
 
     fun deleteShare(id: String) {
@@ -292,8 +373,13 @@ object Community {
         val ref = db.collection("groups").document(gid).collection("ratings")
             .document("${uid}_${mangaId}_${chapterId.ifBlank { "obra" }}")
         if (stars <= 0) ref.delete()
-        else ref.set(mapOf("uid" to uid, "mangaId" to mangaId, "chapterId" to chapterId, "stars" to stars.coerceIn(1, 5),
-            "updatedAt" to System.currentTimeMillis()))
+        else {
+            ref.set(mapOf("uid" to uid, "mangaId" to mangaId, "chapterId" to chapterId, "stars" to stars.coerceIn(1, 5),
+                "updatedAt" to System.currentTimeMillis()))
+            val manga = Library.manga(mangaId) ?: return
+            val chapter = manga.chapters.firstOrNull { it.id == chapterId }?.title.orEmpty()
+            postEvent("rate_${mangaId}_${chapterId.ifBlank { "obra" }}", "rate", manga, chapter = chapter, stars = stars.coerceIn(1, 5))
+        }
     }
 
     fun myRating(ratings: List<Rating>, mangaId: String, chapterId: String = ""): Int =
@@ -331,6 +417,71 @@ object Community {
             "mangaId" to manga.id, "chapterId" to chapter.id, "chapterTitle" to chapter.title,
             "text" to text.trim().take(1000), "createdAt" to System.currentTimeMillis(),
         )).await()
+        postEvent("comment_${manga.id}_${chapter.id}", "comment", manga, chapter = chapter.title, text = text.trim().take(200))
+    }
+
+    // ---------------------------------------------------------------- avisos do grupo
+
+    /**
+     * Grava um aviso. O id fixo por pessoa + assunto faz o aviso novo substituir o antigo
+     * (ex.: "leu 3 capítulos de Naruto" vira "leu 5"), então o mural não enche de repetição.
+     */
+    private fun postEvent(key: String, type: String, manga: Manga, chapter: String = "", count: Int = 0,
+                          stars: Int = 0, text: String = "") {
+        val u = auth.currentUser ?: return
+        val gid = _me.value?.groupId?.takeIf { it.isNotBlank() } ?: return
+        db.collection("groups").document(gid).collection("events").document("${u.uid}_$key").set(mapOf(
+            "uid" to u.uid, "name" to (u.displayName ?: ""), "photo" to (u.photoUrl?.toString() ?: ""), "type" to type,
+            "mangaId" to manga.id, "mangaUrl" to manga.url, "title" to manga.title, "cover" to manga.coverUrl,
+            "chapter" to chapter, "count" to count, "stars" to stars, "text" to text, "createdAt" to System.currentTimeMillis(),
+        )).addOnFailureListener { Log.w(TAG, "aviso", it) }
+    }
+
+    private val STAR_MILESTONES = listOf(10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
+
+    /**
+     * Observa a biblioteca e transforma mudanças em avisos: obra nova, capítulos lidos
+     * (somados numa janela de 6 h), obra terminada e marcos de estrelas.
+     * "Marcar tudo como lido" (muitos capítulos de uma vez) não vira aviso.
+     */
+    private fun watchLibrary() {
+        scope.launch {
+            var previous: Map<String, Manga>? = null
+            @OptIn(kotlinx.coroutines.FlowPreview::class)
+            Library.mangas.debounce(3_000).collect { list ->
+                val now = list.associateBy { it.id }
+                val before = previous
+                previous = now
+                if (before == null || auth.currentUser == null || _me.value?.groupId.isNullOrBlank()) return@collect
+                publishProgress()
+                if (_me.value?.shareReading == false) return@collect
+                var readDelta = 0
+                for (m in list) {
+                    val old = before[m.id]
+                    if (old == null) { postEvent("add_${m.id}", "add", m); continue }
+                    val n = m.chapters.count { it.read } - old.chapters.count { it.read }
+                    if (n <= 0 || n > 30) continue
+                    readDelta += n
+                    val last = m.chapters.filter { it.read && it.readAt > 0 }.maxByOrNull { it.readAt } ?: m.chapters.last { it.read }
+                    val windowKey = "read_${m.id}"
+                    val since = prefs.getLong("$windowKey.since", 0)
+                    val fresh = System.currentTimeMillis() - since > 6 * 3600_000L
+                    val count = (if (fresh) 0 else prefs.getInt("$windowKey.count", 0)) + n
+                    prefs.edit().putInt("$windowKey.count", count)
+                        .putLong("$windowKey.since", if (fresh) System.currentTimeMillis() else since).apply()
+                    postEvent(windowKey, "read", m, chapter = last.title, count = count)
+                    if (m.chapters.isNotEmpty() && m.chapters.all { it.read } && !old.chapters.all { it.read })
+                        postEvent("done_${m.id}", "done", m, count = m.chapters.size)
+                }
+                if (readDelta > 0) {
+                    val stars = starsEarned()
+                    STAR_MILESTONES.lastOrNull { it in (stars - readDelta + 1)..stars }?.let { milestone ->
+                        val m = list.maxByOrNull { it.lastReadAt } ?: return@let
+                        postEvent("stars_$milestone", "stars", m, count = milestone)
+                    }
+                }
+            }
+        }
     }
 
     fun deleteComment(id: String) {
@@ -339,4 +490,37 @@ object Community {
     }
 
     val myUid: String? get() = if (available) auth.currentUser?.uid else null
+
+    /** Frase do aviso, ex.: "Jenny leu 3 capítulos de Naruto (até Cap. 12)". */
+    fun describe(e: Event): String {
+        val who = e.name.substringBefore(" ").ifBlank { "Alguém" }
+        return when (e.type) {
+            "read" -> if (e.count > 1) "$who leu ${e.count} capítulos de ${e.title} (até ${e.chapter})"
+                else "$who leu ${e.chapter} de ${e.title}"
+            "add" -> "$who adicionou ${e.title} à biblioteca"
+            "rate" -> "$who deu ${"★".repeat(e.stars)} para ${if (e.chapter.isBlank()) e.title else "${e.chapter} de ${e.title}"}"
+            "share" -> "$who recomendou ${e.title}"
+            "comment" -> "$who comentou em ${e.chapter} de ${e.title}"
+            "stars" -> "$who chegou a ${e.count} estrelas ⭐"
+            "done" -> "$who terminou ${e.title} (${e.count} capítulos) 🏁"
+            else -> "$who mexeu em ${e.title}"
+        }
+    }
+
+    /** Para o aviso em segundo plano: avisos de outras pessoas desde a última notificação. */
+    suspend fun pendingNotifications(context: Context): List<Event> {
+        if (!available) return emptyList()
+        appContext = appContext ?: context.applicationContext
+        val level = notifyLevel
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        if (level == 0) return emptyList()
+        val gid = db.collection("users").document(uid).get().await().getString("groupId").orEmpty()
+        if (gid.isBlank()) return emptyList()
+        val since = maxOf(prefs.getLong("notifiedAt", 0), prefs.getLong("seenAt", 0), System.currentTimeMillis() - 3 * 86400_000L)
+        val list = db.collection("groups").document(gid).collection("events").whereGreaterThan("createdAt", since)
+            .get().await().documents.map(::eventOf)
+            .filter { it.uid != uid && (level == 2 || it.important) }.sortedByDescending { it.createdAt }
+        prefs.edit().putLong("notifiedAt", System.currentTimeMillis()).apply()
+        return list
+    }
 }

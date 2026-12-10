@@ -16,6 +16,7 @@ class MangaApp : Application() {
         com.denisallvz.mangamanager.data.Community.init(this)
         Jobs.createChannels(this)
         Jobs.scheduleWeekly(this)
+        Jobs.scheduleCommunity(this)
         Downloads.resumeIfPending(this)
     }
 }

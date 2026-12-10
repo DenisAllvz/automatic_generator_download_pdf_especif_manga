@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -121,10 +122,14 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
                     Toast.makeText(context, if (err.isNotBlank()) err else if (n == 0) "Nenhum capítulo novo" else "$n capítulo(s) novo(s)", Toast.LENGTH_SHORT).show()
                 }
             }) { if (refreshing) SmallSpinner() else Icon(Icons.Outlined.Refresh, "Verificar capítulos novos") }
+            IconButton(onClick = {
+                if (inGroup) recommend = true
+                else Toast.makeText(context, "Entre num grupo na aba Amigos para compartilhar obras.", Toast.LENGTH_LONG).show()
+            }) { Icon(androidx.compose.material.icons.Icons.Outlined.Share, "Compartilhar com o grupo") }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Mais opções") }
                 DropdownMenu(menu, { menu = false }) {
-                    if (inGroup) DropdownMenuItem(text = { Text("Recomendar para os amigos…") }, onClick = { menu = false; recommend = true })
+                    if (inGroup) DropdownMenuItem(text = { Text("Compartilhar com o grupo…") }, onClick = { menu = false; recommend = true })
                     DropdownMenuItem(text = { Text("Modo de leitura…") }, onClick = { menu = false; chooseMode = true })
                     DropdownMenuItem(text = { Text("Marcar tudo como lido") }, onClick = {
                         menu = false; Library.update(manga.id) { m -> m.copy(chapters = m.chapters.map { it.copy(read = true, isNew = false) }) }

@@ -36,6 +36,8 @@ object Jobs {
     private const val WEEKLY = "weekly-check"
     const val CHECK_NOW = "check-now"
     private const val DOWNLOADS = "downloads"
+    const val CHANNEL_COMMUNITY = "community"
+    private const val COMMUNITY = "community-check"
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -43,6 +45,32 @@ object Jobs {
             .apply { description = "Aviso quando a checagem encontra capítulos novos" })
         nm.createNotificationChannel(NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW)
             .apply { description = "Progresso dos capítulos sendo baixados" })
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_COMMUNITY, "Avisos dos amigos", NotificationManager.IMPORTANCE_DEFAULT)
+            .apply { description = "Recomendações, comentários e conquistas do seu grupo" })
+    }
+
+    /** Confere os avisos do grupo a cada hora (o Android pode atrasar para poupar bateria). */
+    fun scheduleCommunity(context: Context) {
+        val request = PeriodicWorkRequestBuilder<CommunityWorker>(1, TimeUnit.HOURS, 20, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(COMMUNITY, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    /** Uma notificação só, com o resumo (nunca uma por aviso). */
+    fun notifyCommunity(context: Context, events: List<com.denisallvz.mangamanager.data.Community.Event>) {
+        if (events.isEmpty() || !canNotify(context)) return
+        val lines = events.take(6).map { com.denisallvz.mangamanager.data.Community.describe(it) }
+        val title = if (events.size == 1) lines.first() else "${events.size} novidades da turma"
+        val notification = NotificationCompat.Builder(context, CHANNEL_COMMUNITY)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(if (events.size == 1) events.first().title else lines.first())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
+            .setContentIntent(openAppIntent(context, "friends"))
+            .setAutoCancel(true)
+            .build()
+        @Suppress("MissingPermission")
+        NotificationManagerCompat.from(context).notify(1003, notification)
     }
 
     private fun network(context: Context) = Constraints.Builder()
@@ -113,6 +141,15 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val result = Updater.checkAll(applicationContext)
         Jobs.notifyNewChapters(applicationContext, result)
+        return Result.success()
+    }
+}
+
+class CommunityWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val events = runCatching { com.denisallvz.mangamanager.data.Community.pendingNotifications(applicationContext) }
+            .getOrElse { return Result.retry() }
+        Jobs.notifyCommunity(applicationContext, events)
         return Result.success()
     }
 }

@@ -97,6 +97,14 @@
 
 # Changelog
 
+## Android 1.2.1 (3.2.1-android) — 10/12/2026
+
+- Corrige a leitura dos amigos que não aparecia: cada membro é lido pelo próprio perfil e a leitura é publicada ao abrir o app e sempre que a biblioteca muda.
+- Botão de compartilhar obra com o grupo no topo da tela da obra.
+- Aba Avisos na comunidade: leu capítulos (somados em 6 h), deu estrelas, adicionou obra, recomendou, comentou, terminou a obra e marcos de estrelas. Obras de avisos podem ser adicionadas com um toque.
+- Notificações do grupo numa notificação só, no máximo de hora em hora, com escolha entre tudo, só o importante ou nenhuma; contador na aba Amigos.
+- Regras do Firestore com a coleção de avisos (é preciso publicar de novo no console).
+
 ## Android 1.2.0 (3.2.0-android) — 10/12/2026
 
 - Atualização remota: ao abrir (no máximo a cada 12 h) ou em Ajustes > Procurar atualização, o app consulta o GitHub Releases (tag `android-vX.Y.Z`), baixa o APK novo e abre o instalador do Android, que instala por cima sem perder a biblioteca.

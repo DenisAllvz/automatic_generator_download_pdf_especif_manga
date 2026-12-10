@@ -99,9 +99,13 @@ private fun Home(
     val mangas by Library.mangas.collectAsStateWithLifecycle()
     val tasks by Downloads.tasks.collectAsStateWithLifecycle()
     val newCount = mangas.sumOf { it.newCount }
+    val events by com.denisallvz.mangamanager.data.Community.events.collectAsStateWithLifecycle()
+    val seenAt by com.denisallvz.mangamanager.data.Community.seenAt.collectAsStateWithLifecycle()
+    val unseen = events.count { it.createdAt > seenAt && it.uid != com.denisallvz.mangamanager.data.Community.myUid }
     fun badge(t: Tab) = when (t) {
         Tab.UPDATES -> newCount
         Tab.DOWNLOADS -> tasks.size
+        Tab.FRIENDS -> unseen
         else -> 0
     }
 
