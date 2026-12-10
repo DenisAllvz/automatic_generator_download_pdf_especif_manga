@@ -5,6 +5,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -60,6 +72,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.material.icons.outlined.ZoomOutMap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -131,8 +149,9 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
     var controls by remember { mutableStateOf(true) }
     var touch by remember { mutableIntStateOf(0) }
     var modeMenu by remember { mutableStateOf(false) }
-    // Os controles somem sozinhos, menos com o menu de modo aberto.
-    LaunchedEffect(controls, touch, modeMenu) { if (controls && !modeMenu) { delay(3500); controls = false } }
+    var chapterList by remember { mutableStateOf(false) }
+    // Os controles somem sozinhos, menos com o menu de modo ou a lista de capítulos abertos.
+    LaunchedEffect(controls, touch, modeMenu, chapterList) { if (controls && !modeMenu && !chapterList) { delay(4000); controls = false } }
     var current by remember { mutableIntStateOf(chapter.lastPage) }
     var jump by remember { mutableStateOf<Int?>(null) }
 
@@ -169,7 +188,8 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
         }
 
         // ---- controles
-        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+        AnimatedVisibility(controls, enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 2 }, modifier = Modifier.align(Alignment.TopCenter)) {
             Row(Modifier.fillMaxWidth().background(ReaderBar).safeDrawingPadding().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Voltar", tint = Color.White) }
@@ -190,25 +210,69 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
                 }
             }
         }
-        AnimatedVisibility(controls && list != null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+        AnimatedVisibility(controls && list != null, enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 }, modifier = Modifier.align(Alignment.BottomCenter)) {
             val total = list?.size ?: 1
             var drag by remember { mutableFloatStateOf(-1f) }
-            Row(Modifier.fillMaxWidth().background(ReaderBar).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(enabled = previous != null, onClick = { previous?.let { openChapter(mangaId, it.id) } }) {
-                    Icon(Icons.Outlined.SkipPrevious, "Capítulo anterior", tint = if (previous != null) Color.White else Color.DarkGray)
+            Column(Modifier.fillMaxWidth().background(ReaderBar).safeDrawingPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${(if (drag >= 0) drag.toInt() else current) + 1} / $total", color = Color(0xFFD8D8D8),
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.width(76.dp), textAlign = TextAlign.Center)
+                    Slider(value = if (drag >= 0) drag else current.toFloat(), valueRange = 0f..(total - 1).coerceAtLeast(1).toFloat(),
+                        onValueChange = { drag = it; touch++ }, onValueChangeFinished = { jump = drag.toInt(); drag = -1f },
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Ink.accent, inactiveTrackColor = Color(0xFF33333A)),
+                        modifier = Modifier.weight(1f).graphicsLayer { scaleX = if (mode == ReadingMode.RTL) -1f else 1f })
                 }
-                Text("${(if (drag >= 0) drag.toInt() else current) + 1} / $total", color = Color(0xFFD8D8D8),
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.width(76.dp), textAlign = TextAlign.Center)
-                Slider(value = if (drag >= 0) drag else current.toFloat(), valueRange = 0f..(total - 1).coerceAtLeast(1).toFloat(),
-                    onValueChange = { drag = it; touch++ }, onValueChangeFinished = { jump = drag.toInt(); drag = -1f },
-                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Ink.accent, inactiveTrackColor = Color(0xFF33333A)),
-                    modifier = Modifier.weight(1f).graphicsLayer { scaleX = if (mode == ReadingMode.RTL) -1f else 1f })
-                IconButton(enabled = next != null, onClick = { next?.let { openChapter(mangaId, it.id) } }) {
-                    Icon(Icons.Outlined.SkipNext, "Próximo capítulo", tint = if (next != null) Color.White else Color.DarkGray)
+                // Capítulo anterior · lista de todos os capítulos · próximo capítulo
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    IconButton(enabled = previous != null, onClick = { previous?.let { openChapter(mangaId, it.id) } }) {
+                        Icon(Icons.Outlined.SkipPrevious, "Capítulo anterior", tint = if (previous != null) Color.White else Color.DarkGray)
+                    }
+                    TextButton(onClick = { chapterList = true; touch++ }) {
+                        Icon(Icons.AutoMirrored.Outlined.List, null, tint = Color.White)
+                        Text("  Capítulos (${index + 1} de ${manga.chapters.size})", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    IconButton(enabled = next != null, onClick = { next?.let { openChapter(mangaId, it.id) } }) {
+                        Icon(Icons.Outlined.SkipNext, "Próximo capítulo", tint = if (next != null) Color.White else Color.DarkGray)
+                    }
                 }
             }
         }
+
+        if (chapterList) ChapterListSheet(manga.chapters, chapterId, onDismiss = { chapterList = false; touch++ }) { id ->
+            chapterList = false
+            if (id != chapterId) openChapter(mangaId, id)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChapterListSheet(chapters: List<com.denisallvz.mangamanager.data.Chapter>, currentId: String,
+                             onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val currentIndex = chapters.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+    // Abre com o capítulo atual visível, um pouco abaixo do topo.
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 3).coerceAtLeast(0))
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Color(0xFF141417)) {
+        Text("Capítulos", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
+            items(chapters, key = { it.id }) { c ->
+                val isCurrent = c.id == currentId
+                Row(Modifier.fillMaxWidth().clickable { onPick(c.id) }
+                    .background(if (isCurrent) Ink.accent.copy(alpha = .18f) else Color.Transparent)
+                    .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.title, modifier = Modifier.weight(1f), maxLines = 1,
+                        color = when { isCurrent -> Color.White; c.read -> Color(0xFF777777); else -> Color(0xFFDDDDDD) },
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal)
+                    if (c.downloaded) Icon(Icons.Outlined.DownloadDone, "Baixado", tint = Color(0xFF8A8A8A),
+                        modifier = Modifier.padding(start = 8.dp))
+                    if (c.read) Icon(Icons.Outlined.CheckCircle, "Lido", tint = Ink.accent, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+        Spacer(Modifier.padding(8.dp))
     }
 }
 
@@ -252,21 +316,51 @@ private fun VerticalReader(pages: List<Any>, start: Int, jump: Int?, onPage: (In
             info.visibleItemsInfo.lastOrNull { it.offset <= middle }?.index ?: state.firstVisibleItemIndex
         }.distinctUntilChanged().collect { onPage(it.coerceAtMost(pages.lastIndex)) }
     }
+    // Zoom de pinça (dois dedos): aumenta até 3x e volta ao normal fechando os dedos.
+    // Com zoom, um dedo continua rolando a página e também arrasta para os lados.
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    Box(Modifier.fillMaxSize()) {
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {
-        detectTapGestures(onTap = { pos ->
-            val third = size.width / 3f
-            when {
-                pos.x < third -> scope.launch { state.animateScrollBy(-size.height * .8f) }
-                pos.x > third * 2 -> scope.launch { state.animateScrollBy(size.height * .8f) }
-                else -> onTap()
-            }
-        })
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val fingers = event.changes.count { it.pressed }
+                if (fingers >= 2) {
+                    zoom = (zoom * event.calculateZoom()).coerceIn(1f, 3f)
+                    if (zoom < 1.03f) zoom = 1f
+                    val limit = (zoom - 1f) * size.width / 2f
+                    panX = (panX + event.calculatePan().x).coerceIn(-limit, limit)
+                    event.changes.forEach { it.consume() }
+                } else if (zoom > 1f) {
+                    val limit = (zoom - 1f) * size.width / 2f
+                    panX = (panX + event.calculatePan().x).coerceIn(-limit, limit)
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }.pointerInput(Unit) {
+        // Um toque mostra/esconde os controles. Dois toques rolam a tela:
+        // no terço esquerdo volta, no resto avança.
+        detectTapGestures(
+            onTap = { onTap() },
+            onDoubleTap = { pos ->
+                val back = pos.x < size.width / 3f
+                scope.launch { state.animateScrollBy(if (back) -size.height * .8f else size.height * .8f) }
+            })
     }) {
         // Coluna centralizada, como no MangaPlus/PC; no tablet em pé ocupa a largura toda.
         val columnWidth = if (maxWidth > 900.dp) 860.dp else maxWidth
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        LazyColumn(state = state, horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = panX }) {
             itemsIndexed(pages) { _, page -> PageImage(page, Modifier.width(columnWidth), ContentScale.FillWidth) }
             item { footer() }
+        }
+    }
+        // Atalho para tirar o zoom de uma vez.
+        if (zoom > 1f) IconButton(onClick = { zoom = 1f; panX = 0f },
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).background(ReaderBar, androidx.compose.foundation.shape.CircleShape)) {
+            Icon(Icons.Outlined.ZoomOutMap, "Tirar zoom", tint = Color.White)
         }
     }
 }
@@ -283,15 +377,16 @@ private fun PagedReader(pages: List<Any>, start: Int, rtl: Boolean, jump: Int?, 
     HorizontalPager(state = pager, reverseLayout = rtl, userScrollEnabled = !zoomed, beyondViewportPageCount = 2,
         modifier = Modifier.fillMaxSize(), key = { it }) { index ->
         if (index == pages.size) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { end() }
-        else ZoomablePage(pages[index], onZoom = { zoomed = it }, onTap = { x, width ->
+        else ZoomablePage(pages[index], onZoom = { zoomed = it }, onTap = onTap, onSideDoubleTap = { x, width ->
+            // Dois toques nas laterais viram a página; no meio, dão zoom.
+            // Em mangá (direita→esquerda) a esquerda avança.
             val third = width / 3f
-            // Em mangá (direita→esquerda) tocar à esquerda avança.
             val forward = if (rtl) x < third else x > third * 2
             val back = if (rtl) x > third * 2 else x < third
             when {
-                forward -> scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pages.size)) }
-                back -> scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }
-                else -> onTap()
+                forward -> { scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pages.size)) }; true }
+                back -> { scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) }; true }
+                else -> false
             }
         })
     }
@@ -299,7 +394,7 @@ private fun PagedReader(pages: List<Any>, start: Int, rtl: Boolean, jump: Int?, 
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ZoomablePage(model: Any, onZoom: (Boolean) -> Unit, onTap: (Float, Int) -> Unit) {
+private fun ZoomablePage(model: Any, onZoom: (Boolean) -> Unit, onTap: () -> Unit, onSideDoubleTap: (Float, Int) -> Boolean) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
@@ -310,8 +405,14 @@ private fun ZoomablePage(model: Any, onZoom: (Boolean) -> Unit, onTap: (Float, I
     Box(Modifier.fillMaxSize()
         .pointerInput(Unit) {
             detectTapGestures(
-                onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero; onZoom(false) } else { scale = 2.2f; onZoom(true) } },
-                onTap = { onTap(it.x, size.width) })
+                onDoubleTap = { pos ->
+                    when {
+                        scale > 1f -> { scale = 1f; offset = Offset.Zero; onZoom(false) }
+                        onSideDoubleTap(pos.x, size.width) -> {}
+                        else -> { scale = 2.2f; onZoom(true) }
+                    }
+                },
+                onTap = { onTap() })
         }
         .transformable(transform, canPan = { scale > 1.01f })
         .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },

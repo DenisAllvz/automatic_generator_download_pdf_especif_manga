@@ -97,6 +97,13 @@
 
 # Changelog
 
+## Android 1.0.1 (3.0.1-android) — 10/12/2026
+
+- Leitor: um toque mostra os controles suavemente (capítulo anterior, lista de capítulos, próximo); só dois toques rolam ou viram a página.
+- Leitor: lista de todos os capítulos da obra, aberta no capítulo atual, com marcação de lidos e baixados.
+- Leitor vertical: zoom de pinça (até 3x), arrastar para os lados com zoom e botão para tirar o zoom.
+- Downloads: quando o site responde com verificação anti-robô (ex.: HTTP 403 do leitor.borutoexplorer.com.br), o erro diz isso com clareza. O app não contorna esse bloqueio.
+
 ## 2.0.2 — 2026-10-10
 
 * Adaptador FlorManga: título pelo caminho de navegação da obra e capítulo direto isolado.

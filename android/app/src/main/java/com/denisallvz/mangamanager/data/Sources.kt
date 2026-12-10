@@ -61,6 +61,22 @@ object Net {
         .followRedirects(true).retryOnConnectionFailure(true)
         .build()
 
+    /**
+     * Explica a recusa. Alguns sites põem uma verificação anti-robô na frente das imagens
+     * ("Checking your browser"); o app não contorna isso, só avisa com clareza.
+     */
+    internal fun refusalMessage(code: Int, response: okhttp3.Response): String {
+        val isHtml = response.body?.contentType()?.subtype == "html"
+        val snippet = if (isHtml) runCatching { response.peekBody(16_384).string() }.getOrDefault("") else ""
+        val challenge = listOf("Checking your browser", "Just a moment", "cf-challenge", "challenge-platform")
+            .any { snippet.contains(it, ignoreCase = true) }
+        val host = response.request.url.host
+        return if (challenge)
+            "O site $host está com verificação anti-robô e bloqueia downloads automáticos (HTTP $code). " +
+                "O app não contorna esse bloqueio: leia pelo navegador ou adicione a obra de outra fonte."
+        else "O site $host recusou a imagem (HTTP $code)."
+    }
+
     /** Baixa uma imagem para [target] (via arquivo .part); tenta de novo em falhas temporárias. */
     suspend fun downloadImage(url: String, referer: String, target: File, maxBytes: Long = 25L * 1024 * 1024) =
         withContext(Dispatchers.IO) {
@@ -74,7 +90,7 @@ object Net {
                         .build()
                     http.newCall(request).execute().use { response ->
                         if (response.code == 429 || response.code >= 500) throw IOException("HTTP ${response.code}")
-                        if (!response.isSuccessful) throw SourceException("A fonte recusou a imagem (HTTP ${response.code}).")
+                        if (!response.isSuccessful) throw SourceException(refusalMessage(response.code, response))
                         val body = response.body ?: throw IOException("Resposta vazia")
                         val type = body.contentType()?.toString().orEmpty()
                         if (type.isNotBlank() && !type.startsWith("image/") && !type.startsWith("application/octet-stream"))
