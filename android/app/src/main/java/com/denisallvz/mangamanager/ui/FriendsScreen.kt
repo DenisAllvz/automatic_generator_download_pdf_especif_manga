@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
 
 /** Aba Amigos: login, grupo, o que cada um está lendo e recomendações. */
 @Composable
-fun FriendsScreen(openManga: (String) -> Unit) {
+fun FriendsScreen(openManga: (String) -> Unit, openReader: (String, String) -> Unit) {
     val user by Community.user.collectAsStateWithLifecycle()
     val me by Community.me.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
@@ -72,7 +72,7 @@ fun FriendsScreen(openManga: (String) -> Unit) {
             user == null -> SignInCard()
             me == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SmallSpinner() }
             me!!.groupId.isBlank() -> GroupSetup()
-            else -> GroupHome(openManga)
+            else -> GroupHome(openManga, openReader)
         }
     }
 }
@@ -140,23 +140,22 @@ private fun GroupSetup() {
 }
 
 @Composable
-private fun GroupHome(openManga: (String) -> Unit) {
+private fun GroupHome(openManga: (String) -> Unit, openReader: (String, String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val me by Community.me.collectAsStateWithLifecycle()
     val group by Community.group.collectAsStateWithLifecycle()
     val members by Community.members.collectAsStateWithLifecycle()
-    val shares by Community.shares.collectAsStateWithLifecycle()
-    val mangas by Library.mangas.collectAsStateWithLifecycle()
-    val events by Community.events.collectAsStateWithLifecycle()
     val problem by Community.problem.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     var chooseNotify by remember { mutableStateOf(false) }
     var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    var profileUid by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val code = me?.groupId.orEmpty()
-    // Abrir os avisos zera o contador da aba.
+    val events by Community.events.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(page, events.size) { if (page == 0) Community.markSeen() }
+    androidx.activity.compose.BackHandler(enabled = profileUid != null) { profileUid = null }
 
     fun invite() {
         val text = "Entra no meu grupo do Manga Manager! Abra a aba Amigos e use o código: $code"
@@ -177,45 +176,32 @@ private fun GroupHome(openManga: (String) -> Unit) {
     }
     if (problem.isNotBlank()) Text(problem, color = Ink.danger, fontSize = 13.sp,
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-    androidx.compose.material3.TabRow(selectedTabIndex = page, containerColor = Ink.bg, contentColor = Ink.accent,
-        modifier = Modifier.padding(horizontal = 20.dp).widthIn(max = 420.dp)) {
-        androidx.compose.material3.Tab(page == 0, { page = 0 }, text = { Text("Avisos") })
-        androidx.compose.material3.Tab(page == 1, { page = 1 }, text = { Text("Turma e recomendações") })
+
+    val shown = profileUid?.let { uid -> members.firstOrNull { it.uid == uid } }
+    if (shown != null) {
+        ProfileView(shown, members, openManga, onBack = { profileUid = null })
+        return
     }
-    if (page == 0) { Feed(events, mangas, openManga); }
-    else LazyVerticalGrid(GridCells.Adaptive(300.dp), modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.fillMaxWidth().background(Ink.surface, RoundedCornerShape(12.dp)).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("⭐ ${me?.stars ?: 0} estrelas", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink.warning)
-                    Text("Você ganha 1 estrela por capítulo lido.", color = Ink.muted, fontSize = 12.sp)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Switch(checked = me?.shareReading ?: true, onCheckedChange = { Community.setShareReading(it) })
-                    Text("Mostrar minha leitura", color = Ink.muted, fontSize = 12.sp)
-                }
-            }
+    androidx.compose.material3.ScrollableTabRow(selectedTabIndex = page, containerColor = Ink.bg, contentColor = Ink.accent,
+        edgePadding = 20.dp) {
+        listOf("Início", "Membros", "Ranking", "Meu perfil").forEachIndexed { i, label ->
+            androidx.compose.material3.Tab(page == i, { page = i }, text = { Text(label) })
         }
-        if (shares.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Recomendações") }
-            items(shares, key = { "s" + it.id }) { s ->
-                val inLibrary = mangas.firstOrNull { it.url == s.mangaUrl }
-                ShareCard(s, inLibrary?.id, openManga)
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("O que a turma está lendo") }
-        items(members, key = { "m" + it.uid }) { p -> MemberCard(p, isMe = p.uid == Community.myUid) }
+    }
+    when (page) {
+        0 -> HomeFeed(openManga, openReader)
+        1 -> MembersList(members) { profileUid = it }
+        2 -> Ranking(members) { profileUid = it }
+        else -> me?.let { mine -> members.firstOrNull { it.uid == mine.uid } ?: mine }?.let { ProfileView(it, members, openManga, onBack = null) }
     }
 
     if (chooseNotify) AlertDialog(onDismissRequest = { chooseNotify = false }, containerColor = Ink.surface,
         title = { Text("Notificações dos amigos") },
         text = {
             Column {
-                Text("O app junta tudo numa notificação só, no máximo uma vez por hora.", color = Ink.muted, fontSize = 13.sp)
-                listOf(2 to "Tudo (leituras, notas e obras novas também)", 1 to "Só o importante (recomendações, comentários e conquistas)",
+                Text("Leitura de capítulo nunca notifica. O app junta tudo numa notificação só, no máximo uma vez por hora.",
+                    color = Ink.muted, fontSize = 13.sp)
+                listOf(1 to "Obras compartilhadas comigo e comentários", 2 to "Isso e também as conquistas da turma",
                     0 to "Nenhuma (só o contador na aba Amigos)").forEach { (level, label) ->
                     Row(Modifier.fillMaxWidth().clickable { Community.notifyLevel = level; chooseNotify = false }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -228,9 +214,195 @@ private fun GroupHome(openManga: (String) -> Unit) {
 
     if (confirmLeave) AlertDialog(onDismissRequest = { confirmLeave = false },
         title = { Text("Sair do grupo?") },
-        text = { Text("Você deixa de ver a leitura e as recomendações do grupo. Dá para voltar com o código $code.") },
+        text = { Text("Você deixa de ver a turma, os compartilhamentos e o ranking. Dá para voltar com o código $code.") },
         confirmButton = { TextButton(onClick = { confirmLeave = false; scope.launch { Community.leaveGroup() } }) { Text("Sair") } },
         dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Cancelar") } })
+}
+
+/** Início: obras compartilhadas comigo (com a capa e o botão de adicionar), comentários e conquistas. */
+@Composable
+private fun HomeFeed(openManga: (String) -> Unit, openReader: (String, String) -> Unit) {
+    val events by Community.events.collectAsStateWithLifecycle()
+    val shares by Community.shares.collectAsStateWithLifecycle()
+    val mangas by Library.mangas.collectAsStateWithLifecycle()
+    val myUid = Community.myUid
+    val forMe = shares.filter { it.uid != myUid && it.visibleTo(myUid) }
+    val feed = events.filter { it.type in setOf("comment", "stars", "done") && it.visibleTo(myUid) }
+    if (forMe.isEmpty() && feed.isEmpty()) {
+        EmptyState("Nada por aqui ainda", "Obras que os amigos compartilharem com você, comentários nos capítulos e conquistas da turma aparecem aqui.")
+        return
+    }
+    LazyVerticalGrid(GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (forMe.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Compartilhadas com você") }
+            items(forMe, key = { "s" + it.id }) { s -> ShareCard(s, mangas.firstOrNull { it.url == s.mangaUrl }?.id, openManga) }
+        }
+        if (feed.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Comentários e conquistas") }
+            items(feed, key = { "e" + it.id }) { e -> EventRow(e, openReader) }
+        }
+    }
+}
+
+@Composable
+private fun EventRow(e: Community.Event, openReader: (String, String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mine = e.uid == Community.myUid
+    val canOpen = e.type == "comment" && e.chapterId.isNotBlank()
+    Row(Modifier.fillMaxWidth().background(Ink.surface, RoundedCornerShape(12.dp))
+        .clickable(enabled = canOpen) { scope.launch { openSharedChapter(context, e.mangaUrl, e.mangaId, e.chapterId, openReader) } }
+        .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(e.photo, e.name, 36)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(Community.describe(e).let { if (mine) it.replaceFirst(e.name.substringBefore(" "), "Você") else it },
+                fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (e.type == "comment" && e.text.isNotBlank())
+                Text("“${e.text}”", color = Ink.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(formatDate(e.createdAt, "dd/MM HH:mm") + if (canOpen) " · toque para abrir o capítulo" else "",
+                color = Ink.faint, fontSize = 12.sp)
+        }
+        if (e.cover.isNotBlank()) Box(Modifier.size(44.dp, 62.dp).clip(RoundedCornerShape(6.dp)).background(Ink.raised)) {
+            AsyncImage(e.cover, e.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** Posição de cada membro pelas estrelas totais. */
+private fun rankOf(members: List<Community.Profile>, uid: String) =
+    members.sortedByDescending { it.stars }.indexOfFirst { it.uid == uid } + 1
+
+@Composable
+private fun MembersList(members: List<Community.Profile>, open: (String) -> Unit) {
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (members.isEmpty()) item { Text("Carregando a turma…", color = Ink.muted) }
+        items(members.size, key = { members[it].uid }) { i ->
+            val p = members[i]
+            val isMe = p.uid == Community.myUid
+            Row(Modifier.fillMaxWidth().widthIn(max = 820.dp).background(Ink.surface, RoundedCornerShape(12.dp))
+                .clickable { open(p.uid) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(p.photo, p.name, 44)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(p.name + if (isMe) " (você)" else "", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val reading = p.reading.firstOrNull()
+                    Text(if (!p.shareReading) "Leitura escondida" else if (reading != null) "Lendo ${reading.title}" else "${p.library.size} obra(s)",
+                        color = Ink.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("⭐ ${p.stars}", color = Ink.warning, fontWeight = FontWeight.Bold)
+                    Text("${rankOf(members, p.uid)}º no ranking", color = Ink.faint, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Ranking(members: List<Community.Profile>, open: (String) -> Unit) {
+    var weekly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val ranked = members.sortedByDescending { if (weekly) it.weekStars else it.stars }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilterChip(!weekly, { weekly = false }, label = { Text("Geral") })
+            androidx.compose.material3.FilterChip(weekly, { weekly = true }, label = { Text("Últimos 7 dias") })
+        }
+        Text("1 estrela por capítulo lido.", color = Ink.faint, fontSize = 12.sp)
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().widthIn(max = 820.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 10.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(ranked.size, key = { ranked[it].uid }) { i ->
+                val p = ranked[i]
+                val medal = when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${i + 1}º" }
+                Row(Modifier.fillMaxWidth().background(if (p.uid == Community.myUid) Ink.accentSoft else Ink.surface, RoundedCornerShape(12.dp))
+                    .clickable { open(p.uid) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(medal, fontSize = 20.sp, modifier = Modifier.width(44.dp))
+                    Avatar(p.photo, p.name, 36)
+                    Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                    Text("⭐ ${if (weekly) p.weekStars else p.stars}", color = Ink.warning, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/** Perfil: foto, estrelas, posição, o que está lendo e a biblioteca com as capas. */
+@Composable
+private fun ProfileView(p: Community.Profile, members: List<Community.Profile>, openManga: (String) -> Unit, onBack: (() -> Unit)?) {
+    val mangas by Library.mangas.collectAsStateWithLifecycle()
+    val isMe = p.uid == Community.myUid
+    var picked by remember { mutableStateOf<Community.LibItem?>(null) }
+    LazyVerticalGrid(GridCells.Adaptive(118.dp), modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                if (onBack != null) TextButton(onClick = onBack) { Text("← Voltar") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p.photo, p.name, 72)
+                    Column(Modifier.padding(start = 16.dp)) {
+                        Text(p.name + if (isMe) " (você)" else "", fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                        Text("⭐ ${p.stars} estrelas · ${rankOf(members, p.uid)}º no ranking · ⭐ ${p.weekStars} na semana",
+                            color = Ink.warning, fontSize = 14.sp)
+                        Text("${p.library.size} obra(s) · ${p.library.count { it.total > 0 && it.read >= it.total }} terminada(s)",
+                            color = Ink.muted, fontSize = 13.sp)
+                    }
+                }
+                if (isMe) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = p.shareReading, onCheckedChange = { Community.setShareReading(it) })
+                    Text("  Mostrar minha leitura e biblioteca para a turma", color = Ink.muted, fontSize = 13.sp)
+                }
+                if (!p.shareReading && !isMe) Text("Esta pessoa escondeu a leitura.", color = Ink.faint, modifier = Modifier.padding(top = 12.dp))
+                if (p.shareReading && p.reading.isNotEmpty()) {
+                    SectionTitle("Lendo agora")
+                    p.reading.take(4).forEach { r ->
+                        Text("${r.title} · parou em ${r.chapter.ifBlank { "—" }} (${r.chapterIndex} de ${r.total})",
+                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+                if (p.shareReading) SectionTitle("Biblioteca (${p.library.size})")
+                if (p.shareReading && p.library.isEmpty())
+                    Text(if (isMe) "Sua biblioteca aparece aqui depois de abrir o app com a versão nova." else "Ainda sem obras.",
+                        color = Ink.faint, fontSize = 13.sp)
+            }
+        }
+        if (p.shareReading) items(p.library, key = { "l" + it.mangaId }) { item ->
+            Column(Modifier.clickable { picked = item }) {
+                Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(8.dp)).background(Ink.raised), contentAlignment = Alignment.Center) {
+                    Text(item.title.take(1), color = Ink.accent, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    if (item.cover.isNotBlank()) AsyncImage(item.cover, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Text(item.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                Text("${item.read} de ${item.total} lidos", color = Ink.faint, fontSize = 11.sp)
+            }
+        }
+    }
+    picked?.let { item -> LibItemDialog(item, mangas.firstOrNull { it.url == item.url }?.id, isMe, openManga) { picked = null } }
+}
+
+@Composable
+private fun LibItemDialog(item: Community.LibItem, libraryId: String?, isMe: Boolean, openManga: (String) -> Unit, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDone, containerColor = Ink.surface, title = { Text(item.title) },
+        text = { Text("${item.read} de ${item.total} capítulos lidos.", color = Ink.muted) },
+        confirmButton = {
+            if (libraryId != null) Button(onClick = { onDone(); openManga(libraryId) }) { Text("Abrir") }
+            else Button(enabled = !busy && !isMe, onClick = {
+                busy = true
+                scope.launch {
+                    try { val id = Updater.add(context, item.url).id; onDone(); openManga(id) }
+                    catch (e: Exception) { Toast.makeText(context, e.message ?: "Não consegui adicionar", Toast.LENGTH_LONG).show() }
+                    busy = false
+                }
+            }) { if (busy) SmallSpinner() else Text("Adicionar à biblioteca") }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Fechar") } })
 }
 
 @Composable
@@ -264,7 +436,7 @@ private fun ShareCard(s: Community.Share, libraryId: String?, openManga: (String
             Text(s.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                 Avatar(s.photo, s.name, 20)
-                Text("  ${s.name.substringBefore(" ")} recomendou · ${formatDate(s.createdAt, "dd/MM")}", color = Ink.muted, fontSize = 12.sp)
+                Text("  ${s.name.substringBefore(" ")} compartilhou · ${formatDate(s.createdAt, "dd/MM")}", color = Ink.muted, fontSize = 12.sp)
             }
             if (s.note.isNotBlank()) Text("“${s.note}”", color = Ink.text, fontSize = 13.sp, maxLines = 3,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -283,82 +455,6 @@ private fun ShareCard(s: Community.Share, libraryId: String?, openManga: (String
                     Icon(Icons.Outlined.Delete, "Apagar recomendação", tint = Ink.muted)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MemberCard(p: Community.Profile, isMe: Boolean) {
-    Column(Modifier.fillMaxWidth().background(Ink.surface, RoundedCornerShape(12.dp)).padding(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(p.photo, p.name)
-            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text(p.name + if (isMe) " (você)" else "", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("⭐ ${p.stars} · ativo em ${formatDate(p.updatedAt, "dd/MM HH:mm")}", color = Ink.muted, fontSize = 12.sp)
-            }
-        }
-        when {
-            !p.shareReading -> Text("Leitura escondida", color = Ink.faint, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-            p.reading.isEmpty() -> Text("Ainda não leu nada pelo app", color = Ink.faint, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-            else -> p.reading.take(3).forEach { r ->
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(36.dp, 50.dp).clip(RoundedCornerShape(4.dp)).background(Ink.raised)) {
-                        if (r.cover.isNotBlank()) AsyncImage(r.cover, r.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    }
-                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                        Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Parou em ${r.chapter.ifBlank { "—" }} (${r.chapterIndex} de ${r.total})", color = Ink.muted,
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Mural de avisos do grupo, do mais novo para o mais antigo. */
-@Composable
-private fun Feed(events: List<Community.Event>, mangas: List<com.denisallvz.mangamanager.data.Manga>, openManga: (String) -> Unit) {
-    if (events.isEmpty()) {
-        EmptyState("Nenhum aviso ainda", "Quando alguém do grupo ler capítulos, der estrelas, adicionar ou recomendar uma obra, aparece aqui.")
-        return
-    }
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(events.size, key = { events[it].id }) { i -> EventRow(events[i], mangas.firstOrNull { it.url == events[i].mangaUrl }?.id, openManga) }
-    }
-}
-
-@Composable
-private fun EventRow(e: Community.Event, libraryId: String?, openManga: (String) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    val mine = e.uid == Community.myUid
-    Row(Modifier.fillMaxWidth().widthIn(max = 820.dp).background(Ink.surface, RoundedCornerShape(12.dp)).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Avatar(e.photo, e.name, 36)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(Community.describe(e).let { if (mine) it.replaceFirst(e.name.substringBefore(" "), "Você") else it },
-                fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (e.text.isNotBlank() && e.type in setOf("comment", "share"))
-                Text("“${e.text}”", color = Ink.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(formatDate(e.createdAt, "dd/MM HH:mm"), color = Ink.faint, fontSize = 12.sp)
-            if (!mine && e.mangaUrl.isNotBlank() && e.type in setOf("share", "add", "done", "read")) Row(Modifier.padding(top = 6.dp)) {
-                if (libraryId != null) OutlinedButton(onClick = { openManga(libraryId) }) { Text("Abrir") }
-                else OutlinedButton(enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch {
-                        try { openManga(Updater.add(context, e.mangaUrl).id) }
-                        catch (ex: Exception) { Toast.makeText(context, ex.message ?: "Não consegui adicionar", Toast.LENGTH_LONG).show() }
-                        busy = false
-                    }
-                }) { if (busy) SmallSpinner() else Text("Adicionar à biblioteca") }
-            }
-        }
-        if (e.cover.isNotBlank()) Box(Modifier.size(44.dp, 62.dp).clip(RoundedCornerShape(6.dp)).background(Ink.raised)) {
-            AsyncImage(e.cover, e.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
     }
 }

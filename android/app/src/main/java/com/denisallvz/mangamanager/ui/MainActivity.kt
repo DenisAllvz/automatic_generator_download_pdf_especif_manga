@@ -15,6 +15,8 @@ class MainActivity : ComponentActivity() {
     /** Link recebido pelo "Compartilhar" do navegador. */
     val sharedLink = mutableStateOf<String?>(null)
     val requestedTab = mutableStateOf<String?>(null)
+    /** Capítulo pedido por uma notificação de comentário: (link da obra, id da obra, id do capítulo). */
+    val requestedChapter = mutableStateOf<Triple<String, String, String>?>(null)
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -39,5 +41,8 @@ class MainActivity : ComponentActivity() {
             Regex("""https?://\S+""").find(text)?.let { sharedLink.value = it.value }
         }
         intent.getStringExtra("tab")?.let { requestedTab.value = it }
+        val chapterId = intent.getStringExtra("openChapterId")
+        if (!chapterId.isNullOrBlank()) requestedChapter.value =
+            Triple(intent.getStringExtra("openMangaUrl").orEmpty(), intent.getStringExtra("openMangaId").orEmpty(), chapterId)
     }
 }

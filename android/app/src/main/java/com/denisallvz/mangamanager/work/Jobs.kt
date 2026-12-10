@@ -66,12 +66,21 @@ object Jobs {
             .setContentTitle(title)
             .setContentText(if (events.size == 1) events.first().title else lines.first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
-            .setContentIntent(openAppIntent(context, "friends"))
+            .setContentIntent(events.singleOrNull()?.takeIf { it.type == "comment" && it.chapterId.isNotBlank() }
+                ?.let { openChapterIntent(context, it.mangaUrl, it.mangaId, it.chapterId) } ?: openAppIntent(context, "friends"))
             .setAutoCancel(true)
             .build()
         @Suppress("MissingPermission")
         NotificationManagerCompat.from(context).notify(1003, notification)
     }
+
+    /** Toque na notificação de comentário: abre o capítulo comentado (adiciona a obra se preciso). */
+    fun openChapterIntent(context: Context, mangaUrl: String, mangaId: String, chapterId: String): PendingIntent = PendingIntent.getActivity(
+        context, chapterId.hashCode(),
+        Intent(context, MainActivity::class.java).putExtra("openMangaUrl", mangaUrl).putExtra("openMangaId", mangaId)
+            .putExtra("openChapterId", chapterId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     private fun network(context: Context) = Constraints.Builder()
         .setRequiredNetworkType(if (Library.settings.value.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

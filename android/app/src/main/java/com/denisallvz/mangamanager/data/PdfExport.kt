@@ -18,7 +18,7 @@ object PdfExport {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.path, bounds)
                 var sample = 1
-                while (bounds.outWidth / sample > 1400) sample *= 2
+                while (bounds.outWidth / sample > 4000) sample *= 2 // só reduz imagens gigantes; páginas normais vão na resolução original
                 val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
                     ?: return@forEachIndexed
                 val page = document.startPage(PdfDocument.PageInfo.Builder(bitmap.width, bitmap.height, index + 1).create())

@@ -147,13 +147,17 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
     var error by remember { mutableStateOf("") }
     LaunchedEffect(chapterId) {
         val files = Library.pageFiles(mangaId, chapterId)
-        if (chapter.downloaded && files.isNotEmpty()) pages = files
+        // Size.ORIGINAL: decodifica a página na resolução que veio do site (sem reduzir ao tamanho da tela),
+        // assim o zoom mostra todo o detalhe. O arquivo baixado é salvo byte a byte, sem recomprimir.
+        if (chapter.downloaded && files.isNotEmpty()) pages = files.map { f ->
+            ImageRequest.Builder(context).data(f).size(coil.size.Size.ORIGINAL).build()
+        }
         else try {
             val (urls, referer) = Sources.chapterPages(chapter.url)
             pages = urls.map { url ->
                 ImageRequest.Builder(context).data(url)
                     .addHeader("Referer", referer.ifBlank { chapter.url }).addHeader("User-Agent", Net.USER_AGENT)
-                    .crossfade(true).build()
+                    .size(coil.size.Size.ORIGINAL).crossfade(true).build()
             }
         } catch (e: Exception) {
             error = e.message ?: "Não foi possível abrir o capítulo."

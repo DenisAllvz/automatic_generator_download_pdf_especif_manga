@@ -72,6 +72,13 @@ fun App(activity: MainActivity) {
             activity.requestedTab.value = null
         }
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val chapterRequest by activity.requestedChapter
+    LaunchedEffect(chapterRequest) {
+        val (url, mangaId, chapterId) = chapterRequest ?: return@LaunchedEffect
+        activity.requestedChapter.value = null
+        openSharedChapter(context, url, mangaId, chapterId) { m, c -> nav.navigate("reader/$m/$c") }
+    }
     NavHost(nav, startDestination = "home", modifier = Modifier.fillMaxSize().background(Ink.bg)) {
         composable("home") {
             Home(tab, onTab = { tab = it }, sharedLink = activity.sharedLink, openManga = { nav.navigate("manga/$it") },
@@ -115,7 +122,7 @@ private fun Home(
                 Tab.LIBRARY -> LibraryScreen(sharedLink, openManga, openReader)
                 Tab.UPDATES -> UpdatesScreen(openManga, openReader)
                 Tab.DOWNLOADS -> DownloadsScreen()
-                Tab.FRIENDS -> FriendsScreen(openManga)
+                Tab.FRIENDS -> FriendsScreen(openManga, openReader)
                 Tab.SETTINGS -> SettingsScreen()
             }
         }
@@ -216,3 +223,18 @@ fun UpdateDialog(release: com.denisallvz.mangamanager.data.AppUpdate.Release, on
         dismissButton = { androidx.compose.material3.TextButton(onClick = onLater) { Text("Depois") } })
 }
 
+
+/** Abre um capítulo vindo da comunidade; se a obra não está na biblioteca, adiciona antes. */
+suspend fun openSharedChapter(context: android.content.Context, url: String, mangaId: String, chapterId: String,
+                              openReader: (String, String) -> Unit) {
+    var manga = Library.manga(mangaId) ?: Library.mangaByUrl(url)
+    if (manga == null && url.isNotBlank()) {
+        android.widget.Toast.makeText(context, "Adicionando a obra à sua biblioteca…", android.widget.Toast.LENGTH_SHORT).show()
+        manga = runCatching { com.denisallvz.mangamanager.data.Updater.add(context, url) }.getOrNull()
+    }
+    if (manga == null) {
+        android.widget.Toast.makeText(context, "Não consegui abrir esse capítulo", android.widget.Toast.LENGTH_LONG).show(); return
+    }
+    val chapter = manga.chapters.firstOrNull { it.id == chapterId } ?: manga.chapters.firstOrNull()
+    if (chapter != null) openReader(manga.id, chapter.id)
+}

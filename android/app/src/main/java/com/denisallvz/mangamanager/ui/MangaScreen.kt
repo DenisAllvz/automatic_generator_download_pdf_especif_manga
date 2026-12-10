@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -196,30 +197,49 @@ fun MangaScreen(id: String, onBack: () -> Unit, openReader: (String, String) -> 
         }, confirmButton = {}, containerColor = Ink.surface)
 }
 
-/** Manda a obra (capa, nome e link) para o grupo, com uma frase opcional. */
+/** Compartilha a obra (capa, nome e link) com amigos escolhidos ou com o grupo todo. */
 @Composable
 private fun RecommendDialog(manga: Manga, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val C = com.denisallvz.mangamanager.data.Community
+    val members = C.members.collectAsState().value.filter { it.uid != C.myUid }
     var note by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDone, title = { Text("Recomendar ${manga.title}") },
+    var chosen by remember { mutableStateOf(setOf<String>()) }
+    AlertDialog(onDismissRequest = onDone, title = { Text("Compartilhar ${manga.title}") },
         text = {
-            Column {
-                Text("Os amigos do grupo veem a capa e um botão para adicionar a obra com um toque.", color = Ink.muted, fontSize = 13.sp)
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text("Quem recebe vê a capa e adiciona a obra com um toque. Só quem você escolher é avisado.",
+                    color = Ink.muted, fontSize = 13.sp)
+                if (members.isEmpty()) Text("Ninguém mais no grupo ainda. Convide amigos na aba Amigos.", color = Ink.faint,
+                    fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                members.forEach { p ->
+                    Row(Modifier.fillMaxWidth().clickable { chosen = if (p.uid in chosen) chosen - p.uid else chosen + p.uid }
+                        .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(p.uid in chosen, { chosen = if (it) chosen + p.uid else chosen - p.uid })
+                        Avatar(p.photo, p.name, 28)
+                        Text("  ${p.name}", maxLines = 1)
+                    }
+                }
+                if (members.size > 1) TextButton(onClick = { chosen = if (chosen.size == members.size) emptySet() else members.map { it.uid }.toSet() }) {
+                    Text(if (chosen.size == members.size) "Desmarcar todos" else "Marcar todos")
+                }
                 androidx.compose.material3.OutlinedTextField(note, { note = it.take(300) }, minLines = 2,
                     placeholder = { Text("Por que vale a pena? (opcional)") }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
             }
         },
         confirmButton = {
-            Button(enabled = !busy, onClick = {
+            Button(enabled = !busy && chosen.isNotEmpty(), onClick = {
                 busy = true
                 scope.launch {
-                    val r = runCatching { com.denisallvz.mangamanager.data.Community.recommend(manga, note) }
-                    Toast.makeText(context, if (r.isSuccess) "Recomendação enviada" else r.exceptionOrNull()?.message ?: "Falhou", Toast.LENGTH_SHORT).show()
+                    // Todos marcados = compartilha com o grupo (quem entrar depois também vê).
+                    val to = if (chosen.size == members.size) emptyList() else chosen.toList()
+                    val r = runCatching { C.recommend(manga, note, to) }
+                    Toast.makeText(context, if (r.isSuccess) "Compartilhado" else r.exceptionOrNull()?.message ?: "Falhou", Toast.LENGTH_SHORT).show()
                     busy = false; onDone()
                 }
-            }) { Text("Enviar") }
+            }) { Text("Compartilhar") }
         },
         dismissButton = { TextButton(onClick = onDone) { Text("Cancelar") } }, containerColor = Ink.surface)
 }

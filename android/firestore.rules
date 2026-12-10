@@ -23,7 +23,7 @@ service cloud.firestore {
         (resource.data.get('groupId', '') != '' && resource.data.get('groupId', '') == myGroup()));
       allow list: if false;
       allow create, update: if signedIn() && uid == me()
-        && request.resource.data.keys().hasOnly(['name', 'photo', 'groupId', 'stars', 'shareReading', 'reading', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['name', 'photo', 'groupId', 'stars', 'shareReading', 'reading', 'updatedAt', 'week', 'library']);
       allow delete: if signedIn() && uid == me();
     }
 

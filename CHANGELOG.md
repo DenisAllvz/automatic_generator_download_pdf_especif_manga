@@ -97,6 +97,15 @@
 
 # Changelog
 
+## Android 1.3.0 (3.3.0-android) — 10/12/2026
+
+- Comunidade reorganizada em abas: Início (obras compartilhadas com você, comentários e conquistas), Membros, Ranking (geral e 7 dias) e Meu perfil.
+- Perfil de cada pessoa: foto, estrelas, posição no ranking, o que está lendo e a biblioteca com capas; qualquer obra pode ser adicionada com um toque.
+- Compartilhar obra com amigos escolhidos (ou todos); só quem recebe é avisado.
+- Leitura de capítulo e notas não geram mais aviso nem notificação.
+- Notificação de comentário abre direto no capítulo comentado (adiciona a obra se preciso).
+- Leitor decodifica as páginas na resolução original (zoom mais nítido); PDF exportado não reduz mais páginas normais.
+
 ## Android 1.2.1 (3.2.1-android) — 10/12/2026
 
 - Corrige a leitura dos amigos que não aparecia: cada membro é lido pelo próprio perfil e a leitura é publicada ao abrir o app e sempre que a biblioteca muda.

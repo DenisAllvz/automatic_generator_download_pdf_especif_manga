@@ -49,9 +49,13 @@ object Community {
         val chapter: String, val chapterIndex: Int, val total: Int, val updatedAt: Long,
     )
 
+    /** Obra na biblioteca de alguém (o que aparece no perfil). */
+    data class LibItem(val mangaId: String, val title: String, val url: String, val cover: String, val read: Int, val total: Int)
+
     data class Profile(
         val uid: String, val name: String, val photo: String, val groupId: String,
         val stars: Int, val shareReading: Boolean, val reading: List<ReadingItem>, val updatedAt: Long,
+        val weekStars: Int = 0, val library: List<LibItem> = emptyList(),
     )
 
     data class Group(val id: String, val name: String, val owner: String, val members: List<String>)
@@ -59,7 +63,11 @@ object Community {
     data class Share(
         val id: String, val uid: String, val name: String, val photo: String,
         val mangaUrl: String, val title: String, val cover: String, val note: String, val createdAt: Long,
-    )
+        /** Para quem foi. Vazio = o grupo todo. */
+        val to: List<String> = emptyList(),
+    ) {
+        fun visibleTo(uid: String?) = to.isEmpty() || uid == this.uid || uid in to
+    }
 
     data class Rating(val uid: String, val mangaId: String, val chapterId: String, val stars: Int)
 
@@ -68,9 +76,11 @@ object Community {
         val id: String, val uid: String, val name: String, val photo: String, val type: String,
         val mangaId: String, val mangaUrl: String, val title: String, val cover: String,
         val chapter: String, val count: Int, val stars: Int, val text: String, val createdAt: Long,
+        val chapterId: String = "", val to: List<String> = emptyList(),
     ) {
-        /** Recomendações, comentários e conquistas: o que vale notificação no modo "só o importante". */
-        val important get() = type in setOf("share", "comment", "stars", "done")
+        /** Obras compartilhadas e comentários: o que notifica no modo "só o importante". */
+        val important get() = type in setOf("share", "comment")
+        fun visibleTo(uid: String?) = to.isEmpty() || uid == this.uid || uid in to
     }
 
     data class Comment(
@@ -213,7 +223,8 @@ object Community {
                 _shares.value = s?.documents?.map { d ->
                     Share(d.id, d.getString("uid").orEmpty(), d.getString("name").orEmpty(), d.getString("photo").orEmpty(),
                         d.getString("mangaUrl").orEmpty(), d.getString("title").orEmpty(), d.getString("cover").orEmpty(),
-                        d.getString("note").orEmpty(), d.getLong("createdAt") ?: 0)
+                        d.getString("note").orEmpty(), d.getLong("createdAt") ?: 0,
+                        (d.get("to") as? List<*>)?.filterIsInstance<String>().orEmpty())
                 }.orEmpty()
             },
             g.collection("ratings").addSnapshotListener { s, e ->
@@ -230,7 +241,8 @@ object Community {
         d.getString("photo").orEmpty(), d.getString("type").orEmpty(), d.getString("mangaId").orEmpty(),
         d.getString("mangaUrl").orEmpty(), d.getString("title").orEmpty(), d.getString("cover").orEmpty(),
         d.getString("chapter").orEmpty(), (d.getLong("count") ?: 0).toInt(), (d.getLong("stars") ?: 0).toInt(),
-        d.getString("text").orEmpty(), d.getLong("createdAt") ?: 0)
+        d.getString("text").orEmpty(), d.getLong("createdAt") ?: 0, d.getString("chapterId").orEmpty(),
+        (d.get("to") as? List<*>)?.filterIsInstance<String>().orEmpty())
 
     private fun profileOf(d: DocumentSnapshot): Profile {
         val reading = (d.get("reading") as? Map<*, *>).orEmpty().values.mapNotNull { v ->
@@ -239,8 +251,14 @@ object Community {
                 m["cover"] as? String ?: "", m["chapter"] as? String ?: "", (m["chapterIndex"] as? Number)?.toInt() ?: 0,
                 (m["total"] as? Number)?.toInt() ?: 0, (m["updatedAt"] as? Number)?.toLong() ?: 0)
         }.sortedByDescending { it.updatedAt }
+        val library = (d.get("library") as? List<*>).orEmpty().mapNotNull { v ->
+            val m = v as? Map<*, *> ?: return@mapNotNull null
+            LibItem(m["mangaId"] as? String ?: "", m["title"] as? String ?: "", m["url"] as? String ?: "",
+                m["cover"] as? String ?: "", (m["read"] as? Number)?.toInt() ?: 0, (m["total"] as? Number)?.toInt() ?: 0)
+        }
         return Profile(d.id, d.getString("name").orEmpty(), d.getString("photo").orEmpty(), d.getString("groupId").orEmpty(),
-            (d.getLong("stars") ?: 0).toInt(), d.getBoolean("shareReading") ?: true, reading, d.getLong("updatedAt") ?: 0)
+            (d.getLong("stars") ?: 0).toInt(), d.getBoolean("shareReading") ?: true, reading, d.getLong("updatedAt") ?: 0,
+            (d.getLong("week") ?: 0).toInt(), library)
     }
 
     // ---------------------------------------------------------------- login
@@ -306,8 +324,22 @@ object Community {
     fun setShareReading(on: Boolean) {
         val uid = auth.currentUser?.uid ?: return
         db.collection("users").document(uid).set(mapOf("shareReading" to on,
-            "reading" to if (on) readingMap() else emptyMap<String, Any>()), SetOptions.merge())
+            "reading" to if (on) readingMap() else emptyMap<String, Any>(),
+            "library" to if (on) libraryList() else emptyList<Any>()), SetOptions.merge())
     }
+
+    /** Estrelas dos últimos 7 dias (capítulos lidos na semana), para o ranking semanal. */
+    fun weekStars(): Int {
+        val since = System.currentTimeMillis() - 7 * 86400_000L
+        return Library.mangas.value.sumOf { m -> m.chapters.count { it.read && it.readAt >= since } }
+    }
+
+    /** A biblioteca que aparece no perfil: até 150 obras, as mais recentes primeiro. */
+    private fun libraryList(): List<Map<String, Any>> =
+        Library.mangas.value.sortedByDescending { maxOf(it.lastReadAt, it.lastChecked) }.take(150).map { m ->
+            mapOf("mangaId" to m.id, "title" to m.title, "url" to m.url, "cover" to m.coverUrl,
+                "read" to m.chapters.count { it.read }, "total" to m.chapters.size)
+        }
 
     // ---------------------------------------------------------------- progresso e estrelas
 
@@ -341,22 +373,26 @@ object Community {
         val share = _me.value?.shareReading ?: true
         val data = mutableMapOf<String, Any>("stars" to starsEarned(), "updatedAt" to now)
         if (share) data["reading"] = readingMap()
-        db.collection("users").document(uid).set(data, SetOptions.merge())
+        val ref = db.collection("users").document(uid)
+        ref.set(data, SetOptions.merge())
+        // Separado: se as regras do Firestore ainda forem as antigas, só esta parte é recusada.
+        ref.set(mutableMapOf<String, Any>("week" to weekStars()).apply { if (share) put("library", libraryList()) }, SetOptions.merge())
+            .addOnFailureListener { Log.w(TAG, "biblioteca no perfil", it) }
     }
 
     private fun publishAll() = publishProgress(force = true)
 
     // ---------------------------------------------------------------- recomendações
 
-    suspend fun recommend(manga: Manga, note: String) {
+    suspend fun recommend(manga: Manga, note: String, to: List<String> = emptyList()) {
         val u = auth.currentUser ?: error("Entre com o Google primeiro.")
         val gid = _me.value?.groupId?.takeIf { it.isNotBlank() } ?: error("Entre em um grupo primeiro.")
         db.collection("groups").document(gid).collection("shares").add(mapOf(
             "uid" to u.uid, "name" to (u.displayName ?: ""), "photo" to (u.photoUrl?.toString() ?: ""),
             "mangaUrl" to manga.url, "title" to manga.title, "cover" to manga.coverUrl,
-            "note" to note.trim().take(300), "createdAt" to System.currentTimeMillis(),
+            "note" to note.trim().take(300), "createdAt" to System.currentTimeMillis(), "to" to to,
         )).await()
-        postEvent("share_${manga.id}", "share", manga, text = note.trim().take(300))
+        postEvent("share_${manga.id}_${System.currentTimeMillis()}", "share", manga, text = note.trim().take(300), to = to)
     }
 
     fun deleteShare(id: String) {
@@ -376,9 +412,6 @@ object Community {
         else {
             ref.set(mapOf("uid" to uid, "mangaId" to mangaId, "chapterId" to chapterId, "stars" to stars.coerceIn(1, 5),
                 "updatedAt" to System.currentTimeMillis()))
-            val manga = Library.manga(mangaId) ?: return
-            val chapter = manga.chapters.firstOrNull { it.id == chapterId }?.title.orEmpty()
-            postEvent("rate_${mangaId}_${chapterId.ifBlank { "obra" }}", "rate", manga, chapter = chapter, stars = stars.coerceIn(1, 5))
         }
     }
 
@@ -412,12 +445,12 @@ object Community {
     suspend fun comment(manga: Manga, chapter: Chapter, text: String) {
         val u = auth.currentUser ?: error("Entre com o Google primeiro.")
         val gid = _me.value?.groupId?.takeIf { it.isNotBlank() } ?: error("Entre em um grupo primeiro.")
-        db.collection("groups").document(gid).collection("comments").add(mapOf(
+        val doc = db.collection("groups").document(gid).collection("comments").add(mapOf(
             "uid" to u.uid, "name" to (u.displayName ?: ""), "photo" to (u.photoUrl?.toString() ?: ""),
             "mangaId" to manga.id, "chapterId" to chapter.id, "chapterTitle" to chapter.title,
             "text" to text.trim().take(1000), "createdAt" to System.currentTimeMillis(),
         )).await()
-        postEvent("comment_${manga.id}_${chapter.id}", "comment", manga, chapter = chapter.title, text = text.trim().take(200))
+        postEvent("comment_${doc.id}", "comment", manga, chapter = chapter.title, text = text.trim().take(200), chapterId = chapter.id)
     }
 
     // ---------------------------------------------------------------- avisos do grupo
@@ -427,13 +460,14 @@ object Community {
      * (ex.: "leu 3 capítulos de Naruto" vira "leu 5"), então o mural não enche de repetição.
      */
     private fun postEvent(key: String, type: String, manga: Manga, chapter: String = "", count: Int = 0,
-                          stars: Int = 0, text: String = "") {
+                          stars: Int = 0, text: String = "", chapterId: String = "", to: List<String> = emptyList()) {
         val u = auth.currentUser ?: return
         val gid = _me.value?.groupId?.takeIf { it.isNotBlank() } ?: return
         db.collection("groups").document(gid).collection("events").document("${u.uid}_$key").set(mapOf(
             "uid" to u.uid, "name" to (u.displayName ?: ""), "photo" to (u.photoUrl?.toString() ?: ""), "type" to type,
             "mangaId" to manga.id, "mangaUrl" to manga.url, "title" to manga.title, "cover" to manga.coverUrl,
             "chapter" to chapter, "count" to count, "stars" to stars, "text" to text, "createdAt" to System.currentTimeMillis(),
+            "chapterId" to chapterId, "to" to to,
         )).addOnFailureListener { Log.w(TAG, "aviso", it) }
     }
 
@@ -456,20 +490,12 @@ object Community {
                 publishProgress()
                 if (_me.value?.shareReading == false) return@collect
                 var readDelta = 0
+                // Leitura de capítulo não vira aviso (fica no perfil); só as conquistas.
                 for (m in list) {
-                    val old = before[m.id]
-                    if (old == null) { postEvent("add_${m.id}", "add", m); continue }
+                    val old = before[m.id] ?: continue
                     val n = m.chapters.count { it.read } - old.chapters.count { it.read }
                     if (n <= 0 || n > 30) continue
                     readDelta += n
-                    val last = m.chapters.filter { it.read && it.readAt > 0 }.maxByOrNull { it.readAt } ?: m.chapters.last { it.read }
-                    val windowKey = "read_${m.id}"
-                    val since = prefs.getLong("$windowKey.since", 0)
-                    val fresh = System.currentTimeMillis() - since > 6 * 3600_000L
-                    val count = (if (fresh) 0 else prefs.getInt("$windowKey.count", 0)) + n
-                    prefs.edit().putInt("$windowKey.count", count)
-                        .putLong("$windowKey.since", if (fresh) System.currentTimeMillis() else since).apply()
-                    postEvent(windowKey, "read", m, chapter = last.title, count = count)
                     if (m.chapters.isNotEmpty() && m.chapters.all { it.read } && !old.chapters.all { it.read })
                         postEvent("done_${m.id}", "done", m, count = m.chapters.size)
                 }
@@ -499,7 +525,7 @@ object Community {
                 else "$who leu ${e.chapter} de ${e.title}"
             "add" -> "$who adicionou ${e.title} à biblioteca"
             "rate" -> "$who deu ${"★".repeat(e.stars)} para ${if (e.chapter.isBlank()) e.title else "${e.chapter} de ${e.title}"}"
-            "share" -> "$who recomendou ${e.title}"
+            "share" -> if (e.to.isEmpty()) "$who compartilhou ${e.title} com o grupo" else "$who compartilhou ${e.title} com você"
             "comment" -> "$who comentou em ${e.chapter} de ${e.title}"
             "stars" -> "$who chegou a ${e.count} estrelas ⭐"
             "done" -> "$who terminou ${e.title} (${e.count} capítulos) 🏁"
@@ -519,7 +545,7 @@ object Community {
         val since = maxOf(prefs.getLong("notifiedAt", 0), prefs.getLong("seenAt", 0), System.currentTimeMillis() - 3 * 86400_000L)
         val list = db.collection("groups").document(gid).collection("events").whereGreaterThan("createdAt", since)
             .get().await().documents.map(::eventOf)
-            .filter { it.uid != uid && (level == 2 || it.important) }.sortedByDescending { it.createdAt }
+            .filter { it.uid != uid && it.visibleTo(uid) && (level == 2 || it.important) }.sortedByDescending { it.createdAt }
         prefs.edit().putLong("notifiedAt", System.currentTimeMillis()).apply()
         return list
     }
