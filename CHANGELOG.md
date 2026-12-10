@@ -97,6 +97,15 @@
 
 # Changelog
 
+## Android 1.1.0 (3.1.0-android) — 10/12/2026
+
+- Comunidade (Firebase, plano grátis): aba Amigos com login Google, grupo por código de convite, o que cada um está lendo e onde parou, estrelas (1 por capítulo lido) e opção de esconder a própria leitura.
+- Recomendar obra para o grupo: o amigo vê a capa e adiciona à biblioteca com um toque.
+- Notas de 1 a 5 para obras e capítulos, com a média do grupo.
+- Fim do capítulo com anterior, próximo, lista de capítulos, nota e comentários do grupo.
+- Botão de print no leitor: manda a página atual com obra, capítulo e página para o WhatsApp.
+- Regras de segurança em `android/firestore.rules`. Nenhuma página de mangá é enviada ao servidor.
+
 ## Android 1.0.3 (3.0.3-android) — 10/12/2026
 
 - Obras de sites que bloqueiam o download voltam a ser lidas online no leitor do próprio app (toque, setas, lista de capítulos, zoom). A página do site fica como plano B, no botão de globo do leitor.
