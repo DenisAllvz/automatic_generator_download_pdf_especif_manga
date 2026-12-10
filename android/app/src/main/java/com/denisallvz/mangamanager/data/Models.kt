@@ -59,7 +59,10 @@ data class Manga(
     val readingMode: ReadingMode? = null,
     val checkUpdates: Boolean = true,
     val lastError: String = "",
+    /** Motivo quando o site bloqueia downloads automáticos; vazio se baixa normalmente. */
+    val blockedReason: String = "",
 ) {
+    val downloadBlocked get() = blockedReason.isNotBlank()
     val unread get() = chapters.count { !it.read }
     val newCount get() = chapters.count { it.isNew }
     val downloadedCount get() = chapters.count { it.downloaded }
@@ -74,7 +77,7 @@ data class Manga(
         .put("coverUrl", coverUrl).put("source", source).put("addedAt", addedAt)
         .put("lastChecked", lastChecked).put("lastReadAt", lastReadAt)
         .put("readingMode", readingMode?.name ?: JSONObject.NULL)
-        .put("checkUpdates", checkUpdates).put("lastError", lastError)
+        .put("checkUpdates", checkUpdates).put("lastError", lastError).put("blockedReason", blockedReason)
         .put("chapters", JSONArray().apply { chapters.forEach { put(it.toJson()) } })
 
     companion object {
@@ -86,7 +89,7 @@ data class Manga(
                 source = o.optString("source"), addedAt = o.optLong("addedAt"),
                 lastChecked = o.optLong("lastChecked"), lastReadAt = o.optLong("lastReadAt"),
                 readingMode = ReadingMode.of(o.optString("readingMode", "")),
-                checkUpdates = o.optBoolean("checkUpdates", true), lastError = o.optString("lastError"),
+                checkUpdates = o.optBoolean("checkUpdates", true), lastError = o.optString("lastError"), blockedReason = o.optString("blockedReason"),
                 chapters = (0 until arr.length()).map { Chapter.fromJson(arr.getJSONObject(it)) },
             )
         }

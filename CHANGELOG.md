@@ -97,6 +97,12 @@
 
 # Changelog
 
+## Android 1.0.2 (3.0.2-android) — 10/12/2026
+
+- Obras de sites com verificação anti-robô ficam marcadas como "só leitura online": a página da obra explica o motivo, esconde os botões de baixar e oferece "Tentar baixar de novo".
+- Leitura online pelo próprio site dentro do app (navegador embutido), com capítulo anterior, lista de capítulos, próximo e progresso marcado. O app não contorna a proteção do site.
+- `testar-app.bat`: liga o emulador, instala o APK mais novo de `dist` e abre o app.
+
 ## Android 1.0.1 (3.0.1-android) — 10/12/2026
 
 - Leitor: um toque mostra os controles suavemente (capítulo anterior, lista de capítulos, próximo); só dois toques rolam ou viram a página.

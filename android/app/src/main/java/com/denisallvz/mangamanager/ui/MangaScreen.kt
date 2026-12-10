@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -212,6 +213,7 @@ private fun MangaHeader(manga: Manga, openReader: (String, String) -> Unit, queu
             Text("Última verificação: ${formatDate(manga.lastChecked, "dd/MM/yyyy HH:mm")}", color = Ink.faint, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 8.dp))
             if (manga.lastError.isNotBlank()) Text(manga.lastError, color = Ink.warning, fontSize = 12.sp)
+            if (manga.downloadBlocked) BlockedNotice(manga)
             Spacer(Modifier.height(14.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 manga.continueChapter?.let { c ->
@@ -220,11 +222,11 @@ private fun MangaHeader(manga: Manga, openReader: (String, String) -> Unit, queu
                     }
                 }
                 val unread = manga.chapters.filter { !it.read && !it.downloaded }
-                OutlinedButton(enabled = unread.isNotEmpty(), onClick = { Downloads.enqueue(context, manga.id, unread.map { it.id }) }) {
+                if (!manga.downloadBlocked) OutlinedButton(enabled = unread.isNotEmpty(), onClick = { Downloads.enqueue(context, manga.id, unread.map { it.id }) }) {
                     Text("Baixar não lidos (${unread.size})")
                 }
                 val missing = manga.chapters.filter { !it.downloaded }
-                OutlinedButton(enabled = missing.isNotEmpty(), onClick = { Downloads.enqueue(context, manga.id, missing.map { it.id }) }) {
+                if (!manga.downloadBlocked) OutlinedButton(enabled = missing.isNotEmpty(), onClick = { Downloads.enqueue(context, manga.id, missing.map { it.id }) }) {
                     Text("Baixar tudo")
                 }
             }
@@ -234,6 +236,26 @@ private fun MangaHeader(manga: Manga, openReader: (String, String) -> Unit, queu
     if (manga.description.isNotBlank()) Text(manga.description, color = Ink.muted, fontSize = 14.sp,
         maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(top = 16.dp).animateContentSize().clickable { expanded = !expanded })
+}
+
+/** Explica por que a obra não baixa e o que fazer. */
+@Composable
+private fun BlockedNotice(manga: Manga) {
+    val context = LocalContext.current
+    Column(Modifier.padding(top = 10.dp).fillMaxWidth()
+        .background(Ink.warning.copy(alpha = .10f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+        .padding(12.dp)) {
+        Text("Esta obra só pode ser lida online", color = Ink.warning, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text("O site ${manga.url.substringAfter("//").substringBefore("/")} usa uma verificação anti-robô que impede o app " +
+            "de baixar as páginas. O app não força a passagem por essa proteção. Toque em um capítulo para ler pelo próprio " +
+            "site aqui dentro, como num navegador; o progresso continua sendo marcado. Para ter a obra no tablet, adicione-a por outro site.",
+            color = Ink.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("Tentar baixar de novo", color = Ink.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 8.dp).clickable {
+                Library.update(manga.id) { it.copy(blockedReason = "") }
+                Toast.makeText(context, "Os downloads desta obra foram liberados para uma nova tentativa", Toast.LENGTH_SHORT).show()
+            })
+    }
 }
 
 @Composable
@@ -263,6 +285,7 @@ private fun ChapterRow(manga: Manga, c: Chapter, task: Triple<TaskState, Int, In
             task?.first == TaskState.FAILED -> IconButton(onClick = onDownload) { Icon(Icons.Outlined.ErrorOutline, "Falhou: tentar de novo", tint = Ink.danger) }
             task?.first == TaskState.RUNNING -> Box(Modifier.padding(14.dp)) { SmallSpinner() }
             task != null -> Icon(Icons.Outlined.Schedule, "Na fila", tint = Ink.muted, modifier = Modifier.padding(12.dp))
+            manga.downloadBlocked -> Icon(Icons.Outlined.Public, "Leitura online pelo site", tint = Ink.muted, modifier = Modifier.padding(12.dp))
             else -> IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, "Baixar") }
         }
         Box {

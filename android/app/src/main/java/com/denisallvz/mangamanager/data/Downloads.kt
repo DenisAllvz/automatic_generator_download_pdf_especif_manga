@@ -98,6 +98,12 @@ object Downloads {
             val task = synchronized(lock) {
                 _tasks.value.firstOrNull { it.state == TaskState.QUEUED }
             } ?: return
+            val blocked = Library.manga(task.mangaId)?.takeIf { it.downloadBlocked }
+            if (blocked != null) {
+                // Obra de site que bloqueia downloads: falha na hora, sem insistir com o site.
+                change(task.chapterId, save = true) { it.copy(state = TaskState.FAILED, error = blocked.blockedReason) }
+                continue
+            }
             change(task.chapterId) { it.copy(state = TaskState.RUNNING) }
             try {
                 downloadChapter(task) { done, total ->
@@ -107,6 +113,10 @@ object Downloads {
                 synchronized(lock) { set(_tasks.value.filterNot { it.chapterId == task.chapterId }) }
             } catch (e: CancelledDownload) {
                 Library.chapterDir(task.mangaId, task.chapterId).deleteRecursively()
+            } catch (e: BlockedSourceException) {
+                Library.chapterDir(task.mangaId, task.chapterId).deleteRecursively()
+                Library.update(task.mangaId) { it.copy(blockedReason = e.message.orEmpty()) }
+                change(task.chapterId, save = true) { it.copy(state = TaskState.FAILED, error = e.message ?: "Download bloqueado pelo site") }
             } catch (e: Exception) {
                 change(task.chapterId, save = true) { it.copy(state = TaskState.FAILED, error = e.message ?: "Erro desconhecido") }
             }

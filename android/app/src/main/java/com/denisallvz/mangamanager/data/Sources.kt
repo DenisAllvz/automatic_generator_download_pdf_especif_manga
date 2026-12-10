@@ -12,7 +12,10 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class SourceException(message: String) : Exception(message)
+open class SourceException(message: String) : Exception(message)
+
+/** O site bloqueia downloads automáticos de propósito (verificação anti-robô). Não é contornado. */
+class BlockedSourceException(message: String) : SourceException(message)
 
 data class RemoteManga(
     val title: String, val url: String, val description: String,
@@ -65,13 +68,16 @@ object Net {
      * Explica a recusa. Alguns sites põem uma verificação anti-robô na frente das imagens
      * ("Checking your browser"); o app não contorna isso, só avisa com clareza.
      */
-    internal fun refusalMessage(code: Int, response: okhttp3.Response): String {
-        val isHtml = response.body?.contentType()?.subtype == "html"
-        val snippet = if (isHtml) runCatching { response.peekBody(16_384).string() }.getOrDefault("") else ""
-        val challenge = listOf("Checking your browser", "Just a moment", "cf-challenge", "challenge-platform")
+    internal fun isChallenge(response: okhttp3.Response): Boolean {
+        if (response.body?.contentType()?.subtype != "html") return false
+        val snippet = runCatching { response.peekBody(16_384).string() }.getOrDefault("")
+        return listOf("Checking your browser", "Just a moment", "cf-challenge", "challenge-platform")
             .any { snippet.contains(it, ignoreCase = true) }
+    }
+
+    internal fun refusalMessage(code: Int, response: okhttp3.Response): String {
         val host = response.request.url.host
-        return if (challenge)
+        return if (isChallenge(response))
             "O site $host está com verificação anti-robô e bloqueia downloads automáticos (HTTP $code). " +
                 "O app não contorna esse bloqueio: leia pelo navegador ou adicione a obra de outra fonte."
         else "O site $host recusou a imagem (HTTP $code)."
@@ -90,7 +96,10 @@ object Net {
                         .build()
                     http.newCall(request).execute().use { response ->
                         if (response.code == 429 || response.code >= 500) throw IOException("HTTP ${response.code}")
-                        if (!response.isSuccessful) throw SourceException(refusalMessage(response.code, response))
+                        if (!response.isSuccessful) {
+                            val msg = refusalMessage(response.code, response)
+                            throw if (isChallenge(response)) BlockedSourceException(msg) else SourceException(msg)
+                        }
                         val body = response.body ?: throw IOException("Resposta vazia")
                         val type = body.contentType()?.toString().orEmpty()
                         if (type.isNotBlank() && !type.startsWith("image/") && !type.startsWith("application/octet-stream"))

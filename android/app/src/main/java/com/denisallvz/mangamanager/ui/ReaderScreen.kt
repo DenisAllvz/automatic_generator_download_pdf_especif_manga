@@ -128,6 +128,12 @@ fun ReaderScreen(mangaId: String, chapterId: String, onClose: () -> Unit, openCh
         onDispose { controller.show(WindowInsetsCompat.Type.systemBars()); view.keepScreenOn = false }
     }
 
+    // Site que bloqueia downloads automáticos: lê pela própria página do site, num navegador embutido.
+    if (manga.downloadBlocked && !chapter.downloaded) {
+        WebChapterReader(manga, chapter, previous, next, onClose, openChapter)
+        return
+    }
+
     // ---- páginas: arquivos locais ou URLs online
     var pages by remember { mutableStateOf<List<Any>?>(null) }
     var error by remember { mutableStateOf("") }
@@ -273,6 +279,82 @@ private fun ChapterListSheet(chapters: List<com.denisallvz.mangamanager.data.Cha
             }
         }
         Spacer(Modifier.padding(8.dp))
+    }
+}
+
+/**
+ * Leitura online pela página do próprio site (WebView, como um navegador comum).
+ * Usada quando o site bloqueia downloads automáticos: quem passa pela verificação do site
+ * é a pessoa, no navegador, e o app não mexe nisso. O progresso continua sendo marcado.
+ */
+@Composable
+private fun WebChapterReader(manga: com.denisallvz.mangamanager.data.Manga, chapter: com.denisallvz.mangamanager.data.Chapter,
+                             previous: com.denisallvz.mangamanager.data.Chapter?, next: com.denisallvz.mangamanager.data.Chapter?,
+                             onClose: () -> Unit, openChapter: (String, String) -> Unit) {
+    var loading by remember { mutableStateOf(true) }
+    var chapterList by remember { mutableStateOf(false) }
+    LaunchedEffect(chapter.id) {
+        Library.updateChapter(manga.id, chapter.id) { it.copy(readAt = System.currentTimeMillis(), isNew = false) }
+        Library.update(manga.id) { it.copy(lastReadAt = System.currentTimeMillis()) }
+    }
+    fun markRead() = Library.updateChapter(manga.id, chapter.id) { it.copy(read = true, isNew = false) }
+    fun go(target: com.denisallvz.mangamanager.data.Chapter?) {
+        target ?: return
+        if (target == next) markRead()
+        openChapter(manga.id, target.id)
+    }
+    BackHandler { onClose() }
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Row(Modifier.fillMaxWidth().background(ReaderBar).safeDrawingPadding().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Voltar", tint = Color.White) }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(manga.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                Text(chapter.title + " · online pelo site (download bloqueado)", color = Color(0xFF9B9B9B), fontSize = 12.sp, maxLines = 1)
+            }
+            IconButton(enabled = previous != null, onClick = { go(previous) }) {
+                Icon(Icons.Outlined.SkipPrevious, "Capítulo anterior", tint = if (previous != null) Color.White else Color.DarkGray)
+            }
+            IconButton(onClick = { chapterList = true }) { Icon(Icons.AutoMirrored.Outlined.List, "Capítulos", tint = Color.White) }
+            IconButton(enabled = next != null, onClick = { go(next) }) {
+                Icon(Icons.Outlined.SkipNext, "Próximo capítulo", tint = if (next != null) Color.White else Color.DarkGray)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    android.webkit.WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        @android.annotation.SuppressLint("SetJavaScriptEnabled")
+                        settings.javaScriptEnabled = true // o próprio site precisa de JavaScript
+                        settings.domStorageEnabled = true
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        settings.useWideViewPort = true
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                                val scheme = request.url.scheme.orEmpty()
+                                return scheme != "http" && scheme != "https" // nada de abrir outros apps por links do site
+                            }
+                            override fun onPageFinished(view: android.webkit.WebView, url: String?) { loading = false }
+                        }
+                        setOnScrollChangeListener { v, _, y, _, _ ->
+                            val web = v as android.webkit.WebView
+                            val contentHeight = web.contentHeight * web.scale
+                            if (contentHeight > 0 && y + web.height >= contentHeight * 0.97f) markRead()
+                        }
+                        loadUrl(chapter.url)
+                    }
+                },
+                onRelease = { it.stopLoading(); it.destroy() },
+            )
+            if (loading) CircularProgressIndicator(color = Ink.accent, modifier = Modifier.align(Alignment.Center))
+        }
+    }
+    if (chapterList) ChapterListSheet(manga.chapters, chapter.id, onDismiss = { chapterList = false }) { id ->
+        chapterList = false
+        if (id != chapter.id) openChapter(manga.id, id)
     }
 }
 
