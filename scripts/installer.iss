@@ -2,7 +2,7 @@
 [Setup]
 AppId=MangaManagerLocalLibrary
 AppName=Manga Manager
-AppVersion=2.5.0
+AppVersion=3.0.0
 DefaultDirName={localappdata}\Programs\MangaManager
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -12,7 +12,7 @@ OutputBaseFilename=MangaManager-Setup
 UninstallDisplayIcon={app}\MangaManager.exe
 
 [Files]
-Source: "..\dist\MangaManager-2.5.0\*"; DestDir: "{app}"; Excludes: "data\*,portable.flag"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\MangaManager-3.0.0\*"; DestDir: "{app}"; Excludes: "data\*,portable.flag"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\Manga Manager"; Filename: "{app}\MangaManager.exe"

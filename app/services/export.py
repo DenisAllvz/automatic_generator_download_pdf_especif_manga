@@ -3,6 +3,7 @@ import os
 import zipfile
 import hashlib
 import threading
+import time
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from app.core.exceptions import DownloadError
@@ -42,6 +43,16 @@ def has_current_pdf(chapter):
         return False
 
 
+def pdf_pages(path):
+    """Page count of a readable PDF, or None when it cannot be opened."""
+    try:
+        import pikepdf
+        with pikepdf.open(path) as document:
+            return len(document.pages)
+    except Exception:
+        return None
+
+
 def pdf_target(chapter):
     folder = Path(chapter["folder"])
     # Identity prevents two releases with the same chapter number colliding.
@@ -70,7 +81,16 @@ def ensure_pdf(chapter):
             except (OSError, ValueError, KeyError):
                 pass
             if not replace_existing:
-                raise DownloadError(f"PDF existente sem confirmação de integridade: {target.name}. Mova esse PDF para outra pasta e tente novamente; as imagens serão reutilizadas.")
+                # PDF without receipt (catalog lost or older version): adopt it when it is
+                # a readable PDF with exactly one page per local image; otherwise keep it
+                # aside under a new name and generate a fresh one, never asking the user.
+                if pdf_pages(target) == len(paths):
+                    stat = target.stat()
+                    catalog.put('receipt', target.name, dict(images=fingerprint, pdf=file_hash(target), pages=len(paths),
+                                                           size=stat.st_size, mtime_ns=stat.st_mtime_ns, adopted=True))
+                    return target
+                aside = target.with_name(f"{target.stem}.anterior-{int(time.time())}.pdf")
+                os.replace(target, aside)
         export_chapter(folder, target, 'pdf', replace_existing=replace_existing)
         stat = target.stat()
         catalog.put('receipt', target.name, dict(images=fingerprint, pdf=file_hash(target), pages=len(paths),

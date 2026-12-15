@@ -85,7 +85,8 @@ class Database:
     def mangas(self):
         return self.query("""SELECT m.*, count(c.id) chapters,
             sum(CASE WHEN c.status IN ('verified','downloaded','legacy') THEN 1 ELSE 0 END) completed,
-            sum(CASE WHEN c.is_read=1 THEN 1 ELSE 0 END) read_count
+            sum(CASE WHEN c.is_read=1 THEN 1 ELSE 0 END) read_count,
+            max(CASE WHEN c.read_total>0 OR c.is_read=1 THEN c.read_updated END) last_read
             FROM mangas m LEFT JOIN chapters c ON m.id=c.manga_id GROUP BY m.id ORDER BY m.title COLLATE NOCASE""")
 
     def chapters(self, manga_id: str):

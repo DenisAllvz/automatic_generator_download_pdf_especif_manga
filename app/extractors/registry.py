@@ -28,13 +28,31 @@ class MangaLivreExtractor(HtmlExtractor):
 
     def can_handle(self, url: str) -> bool:
         host = urlsplit(url).hostname or ""
-        return host in ("mangalivre.net", "mangalivre.com", "mangalivre.blog") or host.endswith((".mangalivre.net", ".mangalivre.com", ".mangalivre.blog"))
+        return host in ("mangalivre.net", "mangalivre.com", "mangalivre.blog", "mangalivre.to") or host.endswith((".mangalivre.net", ".mangalivre.com", ".mangalivre.blog", ".mangalivre.to"))
+
+    @staticmethod
+    def _to_work(url):
+        """mangalivre.to: /manga/obra/capitulo-x/ -> /manga/obra/ (link de capítulo vira a obra inteira)."""
+        parts = urlsplit(url)
+        match = re.fullmatch(r'(/manga/[^/]+/)capitulo-[^/]+/?', parts.path)
+        if parts.hostname and parts.hostname.endswith('mangalivre.to') and match:
+            return f'{parts.scheme}://{parts.netloc}{match.group(1)}'
+        return url
 
     async def get_chapters(self, url):
+        url = self._to_work(url)
         chapters = await super().get_chapters(url)
-        return [Chapter(clean_chapter_title(c.title), c.url, c.language) for c in chapters]
+        result = []
+        for c in chapters:
+            slug = re.search(r'/capitulo-([^/]+)/?$', urlsplit(c.url).path)
+            # No mangalivre.to os links "Ler primeiro/último capítulo" repetem capítulos: o número vem do endereço.
+            title = f'Capítulo {slug.group(1).replace("-", ".")}' if slug and urlsplit(c.url).hostname.endswith('mangalivre.to') else clean_chapter_title(c.title)
+            result.append(Chapter(title, c.url, c.language))
+        from app.extractors.generic import chapter_key
+        return sorted(result, key=lambda c: chapter_key(c.title))
 
     async def get_manga_info(self, url):
+        url = self._to_work(url)
         if not urlsplit(url).path.startswith('/capitulo/'):
             return await super().get_manga_info(url)
         soup = BeautifulSoup(await self.client.text(url), 'html.parser')

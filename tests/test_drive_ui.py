@@ -1,100 +1,100 @@
+"""Google Drive through the synced folder of Google Drive for desktop (no API, no OAuth)."""
 from pathlib import Path
 import threading
-import time
 import pytest
 from PIL import Image
-from PySide6.QtCore import QTimer
 from tests.test_ui import window, qt_app, spin
-from tests.test_drive_api import MemoryVault
-from tests.test_drive_sync import FakeDrive
 from app.services.export import export_chapter, pdf_target
-from app.infrastructure.drive_auth import DriveCancelled, DriveError
+from app.services.drive_folder import DriveFolderSync, detect_drive_root, drive_names
 
 
 @pytest.fixture
-def configured(window):
+def configured(window, tmp_path):
     chapter = window.db.query('SELECT * FROM chapters')[0]
     folder = Path(chapter['folder'])
     folder.mkdir(parents=True)
     Image.new('RGB', (40, 80), 'teal').save(folder / 'page.png')
     export_chapter(folder, pdf_target(chapter), 'pdf')
-    window.drive.vault = MemoryVault()
-    client = FakeDrive(window.drive.cancel)
-    window.drive.client_factory = lambda: client
-    window.drive.reload_account()
-    window.drive.panel.folder.setText('https://drive.google.com/drive/folders/rootfolder')
-    window.show_page(6)
-    return window, client
+    drive = tmp_path / 'G' / 'Meu Drive'
+    drive.mkdir(parents=True)
+    window.drive.detector = lambda: drive
+    window.drive.owner.settings.drive_local_folder = ''
+    window.drive.detect()
+    from app.ui.main_window import PAGE_DRIVE
+    window.show_page(PAGE_DRIVE)
+    return window, drive
 
 
-def test_drive_preview_and_send_buttons_copy_only_once(configured, qt_app):
-    window, client = configured
+def test_detects_drive_and_defaults_to_mangas_folder(configured):
+    window, drive = configured
+    assert window.drive.panel.root == drive
+    assert window.settings.drive_local_folder == str(drive / 'Mangás')
+    assert 'drive_local_folder' in (window.data_root / 'settings.json').read_text(encoding='utf-8')
+
+
+def test_check_and_send_copy_only_missing_once(configured, qt_app):
+    window, drive = configured
     panel = window.drive.panel
     panel.check.click()
     spin(qt_app, lambda: not window.jobs)
-    assert panel.table.rowCount() == 1
-    assert panel.plan['missing'] == 1 and not client.uploaded
+    assert panel.plan['missing'] == 1 and panel.table.rowCount() == 1
     panel.send.click()
     spin(qt_app, lambda: not window.jobs)
-    assert len(client.uploaded) == 1 and panel.plan['missing'] == 0
+    copied = list((drive / 'Mangás').rglob('*.pdf'))
+    assert len(copied) == 1 and copied[0].read_bytes().startswith(b'%PDF')
+    assert not list((drive / 'Mangás').rglob('*.part'))
+    assert panel.plan['missing'] == 0 and panel.plan['existing'] == 1
     assert not panel.send.isEnabled()
     assert (window.data_root / 'logs/drive/last_sync.json').is_file()
     assert not window.error_messages
 
 
-def test_automatic_sync_respects_configured_folder_and_new_folder_edit(configured, qt_app):
-    window, client = configured
-    panel = window.drive.panel
-    panel.use_folder.click()
-    spin(qt_app, lambda: not window.jobs)
-    panel.automatic.setChecked(True)
+def test_existing_renamed_copy_is_recognised_and_conflicts_preserved(window, tmp_path):
+    chapter = window.db.query('SELECT * FROM chapters')[0]
+    folder = Path(chapter['folder'])
+    folder.mkdir(parents=True)
+    Image.new('RGB', (40, 80), 'teal').save(folder / 'page.png')
+    source = pdf_target(chapter)
+    export_chapter(folder, source, 'pdf')
+    manga = window.db.query('SELECT * FROM mangas WHERE id=?', (chapter['manga_id'],))[0]
+    destination = tmp_path / 'drive'
+    sync = DriveFolderSync(window.db, destination)
+    name = drive_names(window.db.chapters(manga['id']))[chapter['id']]
+    work = destination / Path(sync.plan()['rows'][0]['target']).parent.name
+    work.mkdir(parents=True)
+    (work / name).write_bytes(b'%PDF-different')
+    plan = sync.plan()
+    assert plan['conflicts'] == 1 and plan['missing'] == 0
+    assert sync.send(plan)['uploaded'] == 0
+    assert (work / name).read_bytes() == b'%PDF-different'
+    (work / name).unlink()
+    (work / 'renomeado pelo usuario.pdf').write_bytes(source.read_bytes())
+    assert sync.plan()['existing'] == 1
+
+
+def test_automatic_sync_copies_new_pdfs(configured, qt_app):
+    window, drive = configured
+    window.drive.panel.automatic.setChecked(True)
     assert window.settings.drive_auto
-    panel.folder.setText('https://drive.google.com/drive/folders/otherfolder')
-    panel.folder.textEdited.emit(panel.folder.text())
-    window.drive.auto_sync()
-    assert not window.drive.busy and not client.uploaded
-    panel.folder.setText('https://drive.google.com/drive/folders/rootfolder')
     window.drive.auto_sync()
     spin(qt_app, lambda: not window.jobs)
-    assert len(client.uploaded) == 1
-    text = (window.data_root / 'settings.json').read_text(encoding='utf-8')
-    assert 'test-refresh' not in text and 'test-secret' not in text
+    assert len(list((drive / 'Mangás').rglob('*.pdf'))) == 1
 
 
-def test_cancel_interrupts_cloud_worker_without_freezing_ui(configured, qt_app):
-    window, client = configured
-    panel = window.drive.panel
-    panel.check.click()
-    spin(qt_app, lambda: not window.jobs)
-    entered = threading.Event()
-    def upload(*args):
-        entered.set()
-        while not client.cancel.wait(.01):
-            pass
-        raise DriveCancelled('Cancelado')
-    client.upload = upload
-    panel.send.click()
-    spin(qt_app, entered.is_set)
-    assert panel.cancel.isEnabled()
-    panel.cancel.click()
-    spin(qt_app, lambda: not window.jobs)
-    assert 'cancelada' in panel.summary.text().lower()
-    assert not window.error_messages
+def test_cancel_keeps_destination_clean(window, tmp_path):
+    chapter = window.db.query('SELECT * FROM chapters')[0]
+    folder = Path(chapter['folder'])
+    folder.mkdir(parents=True)
+    Image.new('RGB', (40, 80), 'teal').save(folder / 'page.png')
+    export_chapter(folder, pdf_target(chapter), 'pdf')
+    cancel = threading.Event()
+    sync = DriveFolderSync(window.db, tmp_path / 'drive', cancel)
+    plan = sync.plan()
+    cancel.set()
+    result = sync.send(plan)
+    assert result['cancelled'] and not list((tmp_path / 'drive').rglob('*.pdf'))
 
 
-def test_remote_error_is_inline_and_background_check_keeps_ticking(configured, qt_app):
-    window, client = configured
-    def listing(parent):
-        time.sleep(.25)
-        raise DriveError('Drive indisponível')
-    client.list_children = listing
-    ticks = []
-    timer = QTimer()
-    timer.timeout.connect(lambda: ticks.append(1))
-    timer.start(10)
-    window.drive.panel.check.click()
-    spin(qt_app, lambda: not window.jobs)
-    timer.stop()
-    assert len(ticks) > 5
-    assert 'Drive indisponível' in window.drive.panel.summary.text()
-    assert not window.error_messages
+def test_detect_returns_first_existing_candidate(tmp_path):
+    assert detect_drive_root([tmp_path / 'nope', tmp_path]) == tmp_path
+    assert detect_drive_root([tmp_path / 'nope']) is None

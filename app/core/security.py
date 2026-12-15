@@ -3,7 +3,10 @@ import re
 import socket
 from urllib.parse import urlsplit, urlunsplit
 
-from aiohttp.abc import AbstractResolver
+try:
+    from aiohttp.abc import AbstractResolver
+except ImportError:  # Android build: urllib client, no aiohttp.
+    AbstractResolver = object
 from app.core.exceptions import SecurityError
 
 

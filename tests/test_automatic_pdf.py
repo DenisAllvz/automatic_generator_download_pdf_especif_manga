@@ -146,3 +146,28 @@ async def test_pause_during_pdf_waits_for_atomic_conversion(setup_library, image
     manager.command(record['id'], 'resume')
     await perform(settings, db, source)
     assert db.tasks()[0]['status'] == 'complete'
+
+
+def test_existing_pdf_without_receipt_is_adopted_or_set_aside(tmp_path):
+    """Lost catalogue receipts used to fail every chapter with 'PDF existente sem confirmação'."""
+    from app.infrastructure.catalog import Catalog
+    folder = tmp_path / 'Obra' / 'Capítulo 1-abc'
+    folder.mkdir(parents=True)
+    for i in range(2):
+        Image.new('RGB', (40, 80), 'teal').save(folder / f'{i}.png')
+    chapter = dict(id='abc123abc123', title='Capítulo 1', folder=str(folder))
+    target = pdf_target(chapter)
+    export_chapter(folder, target, 'pdf')
+    before = target.read_bytes()
+    assert ensure_pdf(chapter) == target
+    assert target.read_bytes() == before
+    assert Catalog(folder.parent).get('receipt', target.name)['adopted']
+    # A PDF that does not match the images is kept aside and regenerated.
+    Catalog(folder.parent).put('receipt', target.name, {})
+    with Catalog(folder.parent).connection() as db:
+        db.execute("DELETE FROM records WHERE kind='receipt'")
+    target.write_bytes(b'%PDF-1.4 broken')
+    assert ensure_pdf(chapter) == target
+    with pikepdf.open(target) as pdf:
+        assert len(pdf.pages) == 2
+    assert list(target.parent.glob('*.anterior-*.pdf'))

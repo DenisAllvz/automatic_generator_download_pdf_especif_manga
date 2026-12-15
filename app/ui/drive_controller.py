@@ -4,11 +4,9 @@ import time
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtWidgets import QFileDialog
-from app.infrastructure.drive_auth import DriveVault, DriveError, DriveCancelled, authorize
-from app.infrastructure.google_drive import GoogleDrive, folder_id, FOLDER
 from app.infrastructure.filesystem import atomic_json
-from app.services.drive_sync import DriveSync
-from app.ui.drive import DrivePanel, DriveFolders
+from app.services.drive_folder import DriveFolderSync, detect_drive_root
+from app.ui.drive import DrivePanel
 from app.ui.workers import Job
 
 
@@ -19,12 +17,10 @@ class DriveController(QObject):
         super().__init__(owner)
         self.owner = owner
         self.panel = DrivePanel(owner.settings)
-        self.vault = DriveVault(owner.data_root)
         self.cancel = threading.Event()
         self.busy = False
         self.retry_at = 0
-        self.dialog = None
-        self.client_factory = lambda: GoogleDrive(self.vault, self.cancel)
+        self.detector = detect_drive_root
         self.progress.connect(self.panel.set_progress)
         self.panel.action.connect(self.action)
         self.panel.optionsChanged.connect(self.save_options)
@@ -32,19 +28,37 @@ class DriveController(QObject):
         self.auto_timer.setInterval(60000)
         self.auto_timer.timeout.connect(self.auto_sync)
         self.auto_timer.start()
-        self.reload_account()
+        self.detect()
 
-    def reload_account(self):
+    @property
+    def connected(self):
+        return bool(self.owner.settings.drive_local_folder)
+
+    def detect(self):
+        root = self.detector()
+        self.panel.set_root(root)
+        if root and not self.owner.settings.drive_local_folder:
+            # Sensible default: a "Mangás" folder at the top of My Drive.
+            self.set_folder(str(Path(root) / 'Mangás'), announce=False)
+        return root
+
+    def set_folder(self, path, announce=True):
+        settings = self.owner.settings
+        settings.drive_local_folder = path
+        self.panel.folder.setText(path)
+        self.panel.invalidate()
+        self.save_options()
+        if announce:
+            self.panel.summary.setText('Pasta escolhida. Clique em Conferir para ver o que falta enviar.')
+
+    def save_options(self):
+        settings = self.owner.settings
+        settings.drive_manga_id = self.panel.works.currentData() or ''
+        settings.drive_auto = self.panel.automatic.isChecked()
         try:
-            data = self.vault.load()
-            self.panel.connected = bool(data.get('token', {}).get('refresh_token'))
-            email = data.get('user', {}).get('emailAddress', '')
-            self.panel.account.setText(('Conectado' + (f' · {email}' if email else '')) if self.panel.connected
-                                       else ('Credencial importada. Conecte sua conta.' if data.get('client') else 'Conta não conectada'))
-        except DriveError as exc:
-            self.panel.connected = False
-            self.panel.account.setText(str(exc))
-        self.panel.update_buttons()
+            settings.save(self.owner.data_root / 'settings.json')
+        except (OSError, ValueError) as exc:
+            self.panel.summary.setText(str(exc))
 
     def run(self, function, done=None):
         if self.busy:
@@ -52,22 +66,11 @@ class DriveController(QObject):
         self.busy = True
         self.cancel.clear()
         self.panel.set_busy(True)
-        self.panel.summary.setText('Preparando a operação no Google Drive…')
-        def work():
-            try:
-                return True, function()
-            except DriveCancelled:
-                return False, None
-        job = Job(work, self.owner)
+        self.panel.summary.setText('Conferindo os PDFs…')
+        job = Job(function, self.owner)
         self.owner.jobs.append(job)
-        def result(outcome):
-            success, value = outcome
-            if success and done:
-                done(value)
-            elif not success:
-                self.panel.invalidate()
-                self.panel.summary.setText('Operação cancelada. Arquivos existentes foram preservados.')
-        job.result.connect(result)
+        if done:
+            job.result.connect(done)
         def error(message):
             self.panel.invalidate()
             self.panel.summary.setText(message)
@@ -81,167 +84,85 @@ class DriveController(QObject):
         job.finished.connect(job.deleteLater)
         job.start()
 
-    def save_options(self):
-        settings = self.owner.settings
-        settings.drive_manga_id = self.panel.works.currentData() or ''
-        settings.drive_grouped = self.panel.grouped.isChecked()
-        settings.drive_auto = self.panel.automatic.isChecked()
-        try:
-            settings.save(self.owner.data_root / 'settings.json')
-        except (OSError, ValueError) as exc:
-            self.panel.summary.setText(str(exc))
-
-    def select_folder(self, folder):
-        settings = self.owner.settings
-        settings.drive_folder_id = folder['id']
-        settings.drive_folder_name = folder['name']
-        self.panel.folder.setText('https://drive.google.com/drive/folders/' + folder['id'])
-        self.panel.folder_name.setText(folder['name'])
-        self.panel.invalidate()
-        self.save_options()
-        self.panel.summary.setText('Pasta selecionada. Confira os capítulos antes de enviar.')
-
     def action(self, action):
         if action == 'cancel':
             self.cancel.set()
-            self.panel.summary.setText('Cancelando a operação. Os arquivos já concluídos ficam preservados…')
+            self.panel.summary.setText('Cancelando… os PDFs já copiados ficam no Drive.')
             return
         if self.busy:
             return
-        if action == 'configure':
-            self.auto_timer.stop()
-            path, _ = QFileDialog.getOpenFileName(self.owner, 'Credencial OAuth Desktop do Google', '', 'JSON (*.json)')
-            self.auto_timer.start()
+        if action == 'detect':
+            root = self.detect()
+            self.panel.summary.setText('Google Drive encontrado.' if root else 'Ainda não encontrei o Google Drive para computador.')
+        elif action == 'choose':
+            start = self.panel.folder.text() or str(self.panel.root or Path.home())
+            path = QFileDialog.getExistingDirectory(self.owner, 'Pasta do Google Drive para os mangás', start)
             if path:
-                self.run(lambda: self.vault.import_client(path), lambda _: self.reload_account())
-        elif action == 'connect':
-            def connect():
-                previous_email = self.vault.load().get('user', {}).get('emailAddress')
-                authorize(self.vault, self.cancel)
-                user = self.client_factory().account()
-                data = self.vault.load()
-                data['user'] = user
-                self.vault.save(data)
-                return not previous_email or previous_email != user.get('emailAddress')
-            def connected(changed_account):
-                if changed_account:
-                    self.owner.settings.drive_folder_id = ''
-                    self.owner.settings.drive_folder_name = ''
-                    self.panel.folder.clear()
-                    self.panel.folder_name.setText('Nenhuma pasta selecionada')
-                    self.panel.automatic.setChecked(False)
-                    self.panel.invalidate()
-                    self.save_options()
-                self.retry_at = 0
-                self.reload_account()
-                self.panel.summary.setText('Conta conectada. Escolha uma pasta do Drive.')
-            self.run(connect, connected)
-        elif action == 'disconnect':
-            self.vault.disconnect()
-            self.panel.automatic.setChecked(False)
-            self.panel.invalidate()
-            self.reload_account()
-            self.panel.summary.setText('Conta desconectada deste aplicativo. Os arquivos do Drive foram preservados.')
-        elif action == 'folder':
-            value = self.panel.folder.text()
-            self.run(lambda: self.client_factory().get_folder(folder_id(value)), self.select_folder)
-        elif action == 'browse':
-            self.dialog = DriveFolders(self.owner)
-            self.dialog.loadRequested.connect(self.load_folder)
-            self.dialog.selected.connect(lambda folder: self.run(lambda: self.client_factory().get_folder(folder['id']), self.select_folder))
-            self.dialog.show()
-            self.load_folder('root')
+                self.set_folder(str(Path(path)))
         elif action == 'check':
             self.check()
         elif action == 'send' and self.panel.plan:
             self.send(self.panel.plan)
 
-    def load_folder(self, ident):
-        if self.dialog:
-            self.dialog.list.setEnabled(False)
-            self.dialog.choose.setEnabled(False)
-            self.dialog.back.setEnabled(False)
-        def load():
-            client = self.client_factory()
-            folder = client.get_folder(ident)
-            return folder, [f for f in client.list_children(folder['id']) if f.get('mimeType') == FOLDER]
-        def show(result):
-            if self.dialog and self.dialog.isVisible():
-                self.dialog.display(*result)
-        self.run(load, show)
+    def service(self):
+        return DriveFolderSync(self.owner.db, self.owner.settings.drive_local_folder, self.cancel)
 
-    def config(self):
-        return (folder_id(self.panel.folder.text()), self.panel.works.currentData() or '', self.panel.grouped.isChecked())
-
-    def emit_progress(self, value):
-        current = time.monotonic()
-        if current - getattr(self, 'last_progress', 0) >= .12 or (isinstance(value, dict) and value['done'] in (0, value['total'])):
-            self.last_progress = current
-            self.progress.emit(value)
-
-    def check(self):
-        try:
-            config = self.config()
-        except DriveError as exc:
-            self.panel.summary.setText(str(exc))
+    def check(self, mid=None):
+        if not self.connected:
+            self.panel.summary.setText('Escolha a pasta do Drive primeiro.')
             return
         self.save_options()
-        def work():
-            return DriveSync(self.owner.db, self.client_factory()).plan(*config, progress=self.emit_progress)
-        def done(plan):
-            self.select_folder(plan['root'])
-            self.panel.set_plan(plan)
-        self.run(work, done)
+        work = (self.panel.works.currentData() or '') if mid is None else mid
+        self.run(lambda: self.service().plan(work), self.panel.set_plan)
 
-    def send(self, plan, automatic=False):
-        config = (plan['root']['id'], plan['mid'], plan['grouped'])
+    def send_work(self, mid):
+        """From the library: select the work, check and copy what is missing in one go."""
+        index = self.panel.works.findData(mid)
+        if index >= 0:
+            self.panel.works.setCurrentIndex(index)
+        if not self.connected:
+            self.panel.summary.setText('Escolha a pasta do Drive para enviar esta obra.')
+            return
+        self.sync(mid)
+
+    def send(self, plan):
         def work():
-            service = DriveSync(self.owner.db, self.client_factory())
+            service = self.service()
             result = service.send(plan, self.emit_progress)
-            atomic_json(self.owner.data_root / 'logs' / 'drive' / 'last_sync.json', result)
-            fresh = None
-            if not result['cancelled']:
-                try:
-                    fresh = service.plan(*config, progress=self.emit_progress)
-                except DriveError:
-                    pass
-            return result, fresh
+            return result, None if result['cancelled'] else service.plan(plan['mid'])
         self.run(work, self.finished_send)
+
+    def sync(self, mid):
+        def work():
+            service = self.service()
+            result = service.send(service.plan(mid), self.emit_progress)
+            return result, None if result['cancelled'] else service.plan(mid)
+        self.run(work, self.finished_send)
+
+    def emit_progress(self, value):
+        self.progress.emit(value)
 
     def finished_send(self, outcome):
         result, fresh = outcome
+        try:
+            atomic_json(self.owner.data_root / 'logs' / 'drive' / 'last_sync.json', result)
+        except OSError:
+            pass
         if fresh:
             self.panel.set_plan(fresh)
         else:
             self.panel.invalidate()
-        prefix = 'Operação cancelada. ' if result['cancelled'] else ''
-        self.panel.summary.setText(prefix + f"{result['uploaded']} PDFs enviados · {result['skipped']} já estavam no Drive · "
-                                   f"{result['conflicts']} diferentes preservados · {len(result['failed'])} falhas. " +
-                                   ('Confira novamente para ver os pendentes.' if fresh is None else f"Ainda faltam {fresh['missing']} PDFs."))
+        prefix = 'Cancelado. ' if result['cancelled'] else ''
+        failed = f" · {len(result['failed'])} falhas: {result['failed'][0]['error']}" if result['failed'] else ''
+        self.panel.summary.setText(prefix + f"{result['uploaded']} PDFs copiados para o Drive · {result['skipped']} já estavam lá{failed}")
 
     def auto_sync(self):
         settings = self.owner.settings
-        if self.busy or not settings.drive_auto or not settings.drive_folder_id or not self.panel.connected or time.monotonic() < self.retry_at:
+        if self.busy or not settings.drive_auto or not self.connected or time.monotonic() < self.retry_at:
             return
-        try:
-            if folder_id(self.panel.folder.text()) != settings.drive_folder_id:
-                return
-        except DriveError:
+        if not Path(settings.drive_local_folder).parent.exists():
             return
-        config = (settings.drive_folder_id, settings.drive_manga_id, settings.drive_grouped)
-        def work():
-            service = DriveSync(self.owner.db, self.client_factory())
-            plan = service.plan(*config, progress=self.emit_progress)
-            result = service.send(plan, self.emit_progress)
-            atomic_json(self.owner.data_root / 'logs' / 'drive' / 'last_sync.json', result)
-            fresh = None
-            if not result['cancelled']:
-                try:
-                    fresh = service.plan(*config, progress=self.emit_progress)
-                except DriveError:
-                    pass
-            return result, fresh
-        self.run(work, self.finished_send)
+        self.sync(settings.drive_manga_id)
 
     def stop(self):
         self.auto_timer.stop()

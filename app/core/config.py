@@ -22,7 +22,7 @@ class Settings:
     retries: int = 3
     max_image_mb: int = 50
     max_html_mb: int = 8
-    max_listing_pages: int = 100
+    max_listing_pages: int = 300
     chapter_pattern: str = "{title}"
     export_format: str = "pdf"
     render_javascript: bool = False
@@ -32,6 +32,7 @@ class Settings:
     drive_manga_id: str = ''
     drive_grouped: bool = True
     drive_auto: bool = False
+    drive_local_folder: str = ''
 
     def validate(self) -> None:
         for name, low, high in (("download_workers", 1, 3), ("concurrent_tasks", 1, 4), ("per_domain", 1, 4),
@@ -49,7 +50,7 @@ class Settings:
             raise ValueError('Configuração de imagens inválida')
         if type(self.drive_grouped) is not bool or type(self.drive_auto) is not bool:
             raise ValueError('Configuração do Drive inválida')
-        if not all(isinstance(getattr(self, key), str) for key in ('drive_folder_id','drive_folder_name','drive_manga_id')):
+        if not all(isinstance(getattr(self, key), str) for key in ('drive_folder_id','drive_folder_name','drive_manga_id','drive_local_folder')):
             raise ValueError('Pasta do Drive inválida')
         if self.chapter_pattern not in ("{title}", "Capítulo {number} - {title}"):
             raise ValueError("Padrão de nome inválido")
